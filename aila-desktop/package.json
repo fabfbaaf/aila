@@ -16,7 +16,8 @@
     "setup:live2d": "node scripts/setup-live2d.mjs",
     "pack:local": "node scripts/pack-local.mjs",
     "icon": "electron scripts/make-icon.mjs",
-    "dist": "npm run build && electron-builder --config electron-builder.yml --win nsis --x64 --publish never"
+    "prepare:agent-runtime": "npm ci --prefix packaging/agent-runtime --omit=optional --ignore-scripts --no-audit --no-fund",
+    "dist": "npm run prepare:agent-runtime && npm run build && electron-builder --config electron-builder.yml --win nsis --x64 --publish never"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "1.2.0",

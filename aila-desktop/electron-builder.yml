@@ -7,6 +7,8 @@ directories:
   output: dist/installer
   buildResources: build
 asar: true
+# ACP 和 npm 由打包钩子完整复制，保留 npm 自带的嵌套依赖。
+afterPack: scripts/package-agent-runtime.cjs
 files:
   # 只带构建产物：她自带的原创形象 out/renderer/avatar/aila.vrm、手势的 mediapipe/、装了的话 Live2D 运行库 live2d/ 都在里面。
   # 开发用的示例 VRM（aila-desktop/models/）不在 out/ 里，本来就不会打进去

@@ -1,0 +1,8 @@
+{
+  "name": "aila-packaged-agent-runtime",
+  "private": true,
+  "dependencies": {
+    "@agentclientprotocol/codex-acp": "2.12.1",
+    "npm": "10.9.4"
+  }
+}

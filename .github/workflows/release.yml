@@ -50,7 +50,9 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: aila-desktop/package-lock.json
+          cache-dependency-path: |
+            aila-desktop/package-lock.json
+            aila-desktop/packaging/agent-runtime/package-lock.json
       - name: 打安装包
         working-directory: aila-desktop
         run: |
