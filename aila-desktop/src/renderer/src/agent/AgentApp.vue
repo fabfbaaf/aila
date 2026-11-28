@@ -26,6 +26,8 @@ import BudgetControls from './BudgetControls.vue'
 import ModelPicker from './ModelPicker.vue'
 import CollaborationPanel from './CollaborationPanel.vue'
 import DeliveryCard from './DeliveryCard.vue'
+import { conflictLine, conflictTip } from './conflicts'
+import type { ConflictMap } from '../../../shared/conflicts'
 import type { AgentEvent, PairAction, PairPick } from '../../../shared/agent'
 import type { AcceptanceEvent } from '../../../shared/delivery'
 import { AILA, engineOf, modelName, pickLabel, stillLoading, switchKind, taskPick, validPick, type ModelPick } from './models'
@@ -431,7 +433,18 @@ let stopWatchingService: (() => void) | undefined
  * 重新取会话列表。loud：你自己触发的（打开页面、搜索）出错要说；后台刷新（定时、事件触发、看板轮询）
  * 偶尔一次失败不打扰你，下一次刷新就补上了
  */
+/** 并行任务的冲突预警（服务那边缓存着，刷新列表时顺便拿；拿不到就当没有） */
+const conflicts = ref<ConflictMap>({})
+async function refreshConflicts(): Promise<void> {
+  try {
+    conflicts.value = await source.conflicts()
+  } catch {
+    conflicts.value = {}
+  }
+}
+
 async function refreshList(loud = false): Promise<void> {
+  void refreshConflicts()
   const request = ++listRequest
   try {
     const result = await source.list(query.value)
@@ -1188,6 +1201,7 @@ onBeforeUnmount(() => {
                   {{ tr('第 {n}/{total} 阶段', { n: Math.min(s.plan.done + 1, s.plan.stages), total: s.plan.stages }) }}
                 </span>
                 <span v-if="s.waiting" class="meta-wait">{{ WAITING[s.waiting] }}</span>
+                <span v-if="conflicts[s.id]" class="meta-conflict" :title="conflictTip(conflicts[s.id])">{{ tr('可能冲突') }}</span>
               </div>
               <button class="more" :title="tr('改名、删除')" :aria-label="tr('改名、删除')" @click.stop="toggleMenu(s.id)"><Icon name="more" :size="16" :stroke="2.4" /></button>
               <div v-if="menuFor === s.id" class="menu-pop" role="menu" @click.stop>
@@ -1471,6 +1485,7 @@ onBeforeUnmount(() => {
         <h3>{{ tr('分支') }}</h3>
         <p v-if="current?.pair" class="dim">{{ tr('这项工作在主任务里和另一项一起验收、收回。') }}</p>
         <p v-else class="dim">{{ tr('她在') }} <code>{{ t.branch }}</code> {{ tr('上改，你的代码一个字都没动。觉得可以了就合并：先跑项目的测试，全过、而且你这期间没改过同样的文件，才写回你的代码（不替你提交）。') }}</p>
+        <p v-for="(w, i) in conflicts[current.id] ?? []" :key="i" class="conflict-line">{{ conflictLine(w) }}</p>
         <div class="branch-actions">
           <button v-if="!current?.pair" class="merge-btn" :disabled="running || !!merging || undoBusy" @click="mergeNow(true)">{{ merging || tr('跑测试并合并') }}</button>
           <button class="ghost" :disabled="running || !!merging || undoBusy" @click="discardNow">{{ tr('放弃分支') }}</button>
@@ -1974,6 +1989,22 @@ code {
 
 .meta-plan {
   color: var(--ui-accent-hi);
+}
+
+.meta-conflict {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ui-warn-soft);
+  color: var(--warn);
+  font-size: 11px;
+  line-height: 17px;
+}
+
+.conflict-line {
+  margin: 6px 0 0 !important;
+  color: var(--warn);
+  font-size: 12px;
 }
 
 .meta-wait {

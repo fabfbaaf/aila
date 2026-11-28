@@ -44,6 +44,7 @@ from .memory import ProjectMemory, project_key, remember_tool
 from ..memory.episodes import coding_context, task_episode
 from ..memory.store import MemoryStore
 from ..tools.search import SearchProvider
+from .conflicts import ConflictWatch
 from .planning import (MAX_CONTINUES, PLAN_PROMPT, REDO_NOTE, RESTART_WHY, cut_off, plan_state, plan_title, plan_tools,
                        restart_text, resumed_after_restart, stage_edits, stage_message)
 from .loop import Agent, AgentConfig, Hooks
@@ -152,6 +153,11 @@ class Runtime:
         self._reviewing: dict[str, Mode] = {}
         # 跨 Agent 派工：本机 Agent 当主 Agent 时给它挂的派工工具（dispatch.py）；bridge_url 是艾拉自己的地址
         self.dispatch = Dispatch(self, bridge_url)
+        # 并行任务的冲突预警（conflicts.py）：结果缓存一会儿；有任务做完一轮、合并、放弃分支就作废重算
+        self.conflicts = ConflictWatch(self.store)
+        self.watchers.append(
+            lambda _sid, e: self.conflicts.invalidate() if e.get("type") in ("turn_end", "merge", "branch_closed") else None
+        )
         self.taskwork = TaskWork(self)
 
     # ---------- 会话 ----------

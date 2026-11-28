@@ -3,6 +3,7 @@ import { SseParser } from '../../../shared/chat'
 import type { AgentBudgetEvent, AgentCommandList, AgentEngine, AgentEvent, AgentKind, AgentLedger, AgentMemoryNote, AgentMode, AgentSession, AgentSessionSummary, AgentUndoEvent, EngineOption, LocalAgentInfo, ModelGroup, ModelUse, PairPick } from '../../../shared/agent'
 import type { AiResult } from '../../../shared/settings'
 import type { AcceptanceEvent, DeliveryCard, LineComment, Verdict } from '../../../shared/delivery'
+import { cleanConflicts, type ConflictMap } from '../../../shared/conflicts'
 import { taskWorkRoute, type TaskWorkRequest, type TaskWorkResponses } from '../../../shared/taskWork'
 import { bridge } from '../platform/bridge'
 import { t } from '../i18n'
@@ -46,6 +47,8 @@ export interface AgentSource {
   discard(sid: string): Promise<AgentEvent>
   undo(sid: string, turnSeq: number): Promise<AgentUndoEvent>
   /** 交付卡：ci=true 时连 PR 上的 CI 一起问（慢一点） */
+  /** 并行任务的冲突预警（只列有预警的任务） */
+  conflicts(): Promise<ConflictMap>
   delivery(sid: string, ci?: boolean): Promise<DeliveryCard>
   /** 验收：退回修改时服务那边接着开一轮，用 watch 接事件 */
   accept(sid: string, verdict: Verdict, note: string, comments: LineComment[]): Promise<AcceptanceEvent>
@@ -106,6 +109,7 @@ function desktop(api: NonNullable<typeof bridge>): AgentSource {
     merge: async (sid, runTests) => unwrap(await api.agentMerge(sid, runTests)),
     discard: async (sid) => unwrap(await api.agentDiscard(sid)),
     undo: async (sid, turnSeq) => unwrap(await api.agentUndo(sid, turnSeq)),
+    conflicts: async () => unwrap(await api.agentConflicts()),
     delivery: async (sid, ci = false) => unwrap(await api.agentDelivery(sid, ci)),
     accept: async (sid, verdict, note, comments) => unwrap(await api.agentAccept(sid, verdict, note, comments)),
     openGithub: async (url) => void unwrap(await api.agentOpenGithub(url)),
@@ -206,6 +210,7 @@ function web(): AgentSource {
     merge: (sid, runTests) => call('POST', `/agent/sessions/${sid}/merge`, { run_tests: runTests }),
     discard: (sid) => call('POST', `/agent/sessions/${sid}/discard`),
     undo: (sid, turnSeq) => call('POST', `/agent/sessions/${encodeURIComponent(sid)}/undo`, { turn_seq: turnSeq }),
+    conflicts: async () => cleanConflicts(await call('GET', '/agent/conflicts')),
     delivery: (sid, ci = false) => call('GET', `/agent/sessions/${encodeURIComponent(sid)}/delivery?ci=${ci}`),
     accept: (sid, verdict, note, comments) => call('POST', `/agent/sessions/${encodeURIComponent(sid)}/acceptance`, { verdict, note, comments }),
     openGithub: async (url) => void window.open(url, '_blank', 'noopener'),

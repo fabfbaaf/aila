@@ -46,5 +46,9 @@ export const EN14: Record<string, string> = {
   "（跑过的命令退不回去）": " (commands that ran can't be undone)",
   "你验收过": "You accepted",
   "你退回过": "You sent back",
-  "把这一阶段改过的文件退回到上一阶段做完时，再从头做这一阶段（跑过的命令退不回去）": "Roll back the files this stage changed to where the last stage ended, then start this stage over (commands that ran can't be undone)"
+  "把这一阶段改过的文件退回到上一阶段做完时，再从头做这一阶段（跑过的命令退不回去）": "Roll back the files this stage changed to where the last stage ended, then start this stage over (commands that ran can't be undone)",
+  "{files} 等 {n} 个文件": "{files} and {n} files in all",
+  "你的代码里 {files} 在开分支以后变了：现在合并会被拦下": "{files} changed in your code since the branch was made: merging now will be blocked",
+  "和「{title}」都改了 {files}：先合并的那个会让另一个合不进来": "Both this and “{title}” changed {files}: whichever merges first will block the other",
+  "可能冲突": "May conflict"
 }

@@ -42,6 +42,7 @@ import type { Creation, CreationAction, CreationBrief, CreationFile, CreationKin
 import type { DiaryEntry, Work, WorkDetail } from '../shared/studio'
 import type { ReviewEntry } from '../shared/review'
 import type { AcceptanceEvent, DeliveryCard, LineComment, Verdict } from '../shared/delivery'
+import type { ConflictMap } from '../shared/conflicts'
 import type { AgentActivity, AgentBudgetEvent, AgentCommandList, AgentEngine, AgentEvent, AgentKind, AgentLedger, AgentMemoryNote, AgentMode, AgentSession, AgentSessionSummary, AgentUndoEvent, ComputerContext, EngineOption, LocalAgentInfo, ModelGroup, ModelUse, PairPick } from '../shared/agent'
 import type { ChunkSource, CodeGraph, LocatedError, OutlineItem, PendingFix, WorkbenchFocus } from '../shared/workbench'
 import type { AreaView, ChainView, Diagnosis, EndpointInfo, ExplainDepth, ExplainTarget, Explanation, FileDetail, FunctionDetail } from '../shared/understand'
@@ -234,6 +235,7 @@ const api = {
   agentUndo: (sid: string, turnSeq: number): Promise<AiResult<AgentUndoEvent>> => ipcRenderer.invoke('agent:undo', sid, turnSeq),
   /** 交付卡（ci：要不要问 PR 上的 CI，慢一点）和验收（退回修改会接着做一轮） */
   agentDelivery: (sid: string, ci: boolean): Promise<AiResult<DeliveryCard>> => ipcRenderer.invoke('agent:delivery', sid, ci),
+  agentConflicts: (): Promise<AiResult<ConflictMap>> => ipcRenderer.invoke('agent:conflicts'),
   agentAccept: (sid: string, verdict: Verdict, note: string, comments: LineComment[]): Promise<AiResult<AcceptanceEvent>> =>
     ipcRenderer.invoke('agent:accept', sid, verdict, note, comments),
   /** 用系统浏览器打开交付卡上的 PR、CI 链接（只认 GitHub） */
