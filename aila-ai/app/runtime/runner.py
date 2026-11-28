@@ -462,6 +462,39 @@ class Runtime:
         gone = bool(session.events[0].get("branch")) and session.branch is None
         return await asyncio.to_thread(acceptance.card, root, list(session.events), session.branch, gone, with_ci)
 
+    async def impact(self, sid: str) -> dict:
+        """交付卡上的影响范围：这次改过的文件在项目的代码图里连着哪些（code/impact.py）。
+        项目没加进「项目」页（没有代码索引）就只说一声，不自己去建索引（建索引慢）"""
+        from ..code.impact import impact
+        from ..code.understand import clean
+
+        session = self.store.get(sid)
+        if session is None:
+            raise RuntimeError_("没有这个会话。")
+        if session.kind == "computer":
+            raise RuntimeError_("电脑任务不在项目里，没有影响范围。")
+        root = session.workdir if session.workdir.is_dir() else session.cwd
+        gone = bool(session.events[0].get("branch")) and session.branch is None
+        changed = await asyncio.to_thread(acceptance.changes, root, list(session.events), session.branch, gone)
+        paths = [f["path"] for f in changed["files"]]
+        projects = self.code_projects() if self.code_projects else None
+        cwd = session.cwd.resolve()
+        found = None
+        for p in projects.all() if projects else []:
+            base = Path(p.root).resolve()
+            if (cwd == base or cwd.is_relative_to(base)) and (found is None or len(str(base)) > len(str(Path(found.root).resolve()))):
+                found = p
+        if found is None or projects is None:
+            return {"project": None, "files": [{"path": p} for p in paths],
+                    "note": "这个项目还没加进「项目」页，没有代码索引：加进去以后这里能看到改动影响了哪些地方。"}
+        index = await asyncio.to_thread(projects.fresh, found.id)
+        raw = await asyncio.to_thread(index.graph)
+        graph = clean(raw)
+        prefix = cwd.relative_to(Path(found.root).resolve()).as_posix()
+        prefix = "" if prefix == "." else prefix
+        result = impact(graph, [f"{prefix}/{p}" if prefix else p for p in paths], raw)
+        return {"project": {"id": found.id, "name": found.name}, "prefix": prefix, **result}
+
     def accept(self, sid: str, verdict: Literal["accepted", "rejected"], note: str = "", comments: list | None = None) -> Event:
         """验收：通过只记一笔；退回修改记一笔，再把意见（代码拼的）交给她接着在这个任务里改"""
         session = self.store.get(sid)

@@ -30,7 +30,7 @@ import type {
 import type { AiResult } from '../shared/settings'
 import type { ClaudeQuotaConfig, ProviderQuota, QuotaRecord } from '../shared/providerQuotas'
 import type { McpPreviewItem, McpServerInfo } from '../shared/mcp'
-import type { AcceptanceEvent, DeliveryCard, LineComment, Verdict } from '../shared/delivery'
+import type { AcceptanceEvent, DeliveryCard, Impact, LineComment, Verdict } from '../shared/delivery'
 import type { CatalogListing, Companion, ExtensionList, ExtensionPlan, ExtensionUpdate } from '../shared/extensions'
 import { tm } from './lang'
 import { taskWorkRoute, type TaskWorkRequest, type TaskWorkResponses } from '../shared/taskWork'
@@ -177,6 +177,11 @@ export class AgentRelay {
   }
 
   /** 交付卡（改动、测试、PR、CI 都是服务那边代码算的）；ci=false 不问 CI，快 */
+  /** 交付卡上的影响范围（可能要先把项目索引更新一下，慢一点） */
+  impact(sid: string): Promise<AiResult<Impact>> {
+    return this.call('GET', `/agent/sessions/${encodeURIComponent(sid)}/impact`, undefined, 60000)
+  }
+
   delivery(sid: string, ci: boolean): Promise<AiResult<DeliveryCard>> {
     return this.call('GET', `/agent/sessions/${encodeURIComponent(sid)}/delivery?ci=${ci}`, undefined, ci ? 45000 : 20000)
   }

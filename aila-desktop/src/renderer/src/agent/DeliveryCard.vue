@@ -12,12 +12,12 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { t } from '../i18n'
 import Icon from '../theme/Icon.vue'
-import type { AcceptanceEvent, DeliveryCard, LineComment } from '../../../shared/delivery'
+import type { AcceptanceEvent, DeliveryCard, Impact, LineComment } from '../../../shared/delivery'
 import type { AgentSource } from './source'
-import { brief, commentTarget, hasDelivery, parseDiff, putComment, sameSpot, type DiffLine } from './delivery'
+import { areasLine, brief, commentTarget, fileImpactLine, hasDelivery, impactOf, parseDiff, putComment, sameSpot, type DiffLine } from './delivery'
 
 const props = defineProps<{
-  source: Pick<AgentSource, 'delivery' | 'accept' | 'openGithub'>
+  source: Pick<AgentSource, 'delivery' | 'accept' | 'openGithub' | 'impact'>
   sid: string
   /** 任务停下来时的最后一个事件号；正在做时是 null（不算，免得看到做了一半的） */
   stamp: number | null
@@ -95,10 +95,28 @@ const ciText = computed(() => {
   return t(CI_TEXT[ci.state] ?? ci.state)
 })
 
+/** 影响范围：打开交付卡时才算（可能要更新代码索引，慢一点） */
+const impact = ref<Impact | null>(null)
+const impactLoading = ref(false)
+async function loadImpact(): Promise<void> {
+  const sid = props.sid
+  impactLoading.value = true
+  try {
+    const found = await props.source.impact(sid)
+    if (sid === props.sid) impact.value = found
+  } catch {
+    if (sid === props.sid) impact.value = null
+  } finally {
+    impactLoading.value = false
+  }
+}
+const pickedImpact = computed(() => (file.value ? impactOf(impact.value, file.value.path) : null))
+
 async function openCard(): Promise<void> {
   if (!shown.value) return
   if (!dialog.value?.open) dialog.value?.showModal()
   if (shown.value.pr && !ciLoading.value) void load(true) // 打开时再问一次最新的 CI
+  void loadImpact()
 }
 
 function closeCard(): void {
@@ -226,6 +244,19 @@ function lineNo(n: number | null): string {
         </div>
       </div>
 
+      <div v-if="shown.changes.files.length" class="block impact">
+        <h4>{{ t('影响范围') }}</h4>
+        <p v-if="impactLoading && !impact" class="dim">{{ t('正在看代码图……') }}</p>
+        <p v-else-if="impact?.note" class="dim">{{ impact.note }}</p>
+        <template v-else-if="impact?.project">
+          <p>{{ areasLine(impact) }}</p>
+          <p v-if="impact.reach" class="warn">{{ t('另外 {n} 个文件调用或引用了这些改动，可能受影响', { n: impact.reach }) }}</p>
+          <p v-if="impact.endpoints?.length" class="tags"><span>{{ t('经过的接口') }}</span><code v-for="e in impact.endpoints" :key="e">{{ e }}</code></p>
+          <p v-if="impact.tests?.length" class="tags"><span>{{ t('用到它们的测试') }}</span><code v-for="x in impact.tests" :key="x">{{ x }}</code></p>
+        </template>
+        <p v-else class="dim">{{ t('没算出影响范围。') }}</p>
+      </div>
+
       <p v-if="shown.changes.note" class="dim note">{{ shown.changes.note }}</p>
 
       <div v-if="shown.changes.files.length" class="changes">
@@ -241,6 +272,7 @@ function lineNo(n: number | null): string {
           </li>
         </ul>
         <div class="diff">
+          <p v-if="pickedImpact" class="file-impact">{{ fileImpactLine(pickedImpact) }}</p>
           <p v-if="file && !lines.length" class="dim">{{ t('这个文件看不了 diff（二进制文件，或者没有文字上的改动）。') }}</p>
           <table v-else>
             <tbody>
@@ -508,6 +540,41 @@ a {
 .note {
   margin: 8px 18px 0;
   font-size: 12.5px;
+}
+
+.impact {
+  margin: 10px 18px 0;
+}
+
+.impact .warn {
+  color: var(--warn);
+}
+
+.impact .tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.impact .tags span {
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.impact code {
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--line);
+  font-size: 11.5px;
+}
+
+.file-impact {
+  margin: 0 0 6px;
+  padding: 4px 8px;
+  border-left: 2px solid var(--accent);
+  color: var(--text-2);
+  font-size: 12px;
 }
 
 .changes {
