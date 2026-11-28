@@ -130,6 +130,8 @@ EN4: dict[str, str] = {
     "服务在开工时退出了，可以打开任务检查进展。": "The service stopped during dispatch. Open the task to see its progress.",
     "电脑任务没有项目，不在这里打开做出来的东西。": "Computer tasks have no project, so there's nothing to open here.",
     "这个已经打不开了（文件没了，或者列表变了），刷新一下再点。": "This can't be opened anymore (the file is gone or the list changed). Refresh and try again.",
+    "电脑任务不在项目里，没有影响范围。": "Computer tasks aren't in a project, so there's no impact view.",
+    "这个项目还没加进「项目」页，没有代码索引：加进去以后这里能看到改动影响了哪些地方。": "This project isn't on the Projects page yet, so there's no code index. Add it to see what the change affects.",
     "这一阶段还没开始，直接接着做就行。": "This stage hasn't started yet. Just continue.",
     "{0} 改的文件艾拉没存底片，退回不了：用 git 看改动、还原。": "Aila has no snapshots of files {0} changed, so they can't be rolled back. Use git to review and restore them.",
     "这个会话没有启用文件底片，退回不了。": "File snapshots are off for this session, so nothing can be rolled back.",

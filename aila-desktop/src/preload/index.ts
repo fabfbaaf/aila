@@ -41,7 +41,7 @@ import type { ClaudeQuotaConfig, ProviderQuota, QuotaRecord } from '../shared/pr
 import type { Creation, CreationAction, CreationBrief, CreationFile, CreationKind } from '../shared/creation'
 import type { DiaryEntry, Work, WorkDetail } from '../shared/studio'
 import type { ReviewEntry } from '../shared/review'
-import type { AcceptanceEvent, DeliveryCard, LineComment, Verdict } from '../shared/delivery'
+import type { AcceptanceEvent, DeliveryCard, Impact, LineComment, Verdict } from '../shared/delivery'
 import type { PreviewList } from '../shared/preview'
 import type { ConflictMap } from '../shared/conflicts'
 import type { AgentActivity, AgentBudgetEvent, AgentCommandList, AgentEngine, AgentEvent, AgentKind, AgentLedger, AgentMemoryNote, AgentMode, AgentSession, AgentSessionSummary, AgentUndoEvent, ComputerContext, EngineOption, LocalAgentInfo, ModelGroup, ModelUse, PairPick } from '../shared/agent'
@@ -243,6 +243,7 @@ const api = {
   agentOpenPreview: (sid: string, kind: 'url' | 'file', index: number): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('agent:open-preview', sid, kind, index),
   agentConflicts: (): Promise<AiResult<ConflictMap>> => ipcRenderer.invoke('agent:conflicts'),
+  agentImpact: (sid: string): Promise<AiResult<Impact>> => ipcRenderer.invoke('agent:impact', sid),
   agentAccept: (sid: string, verdict: Verdict, note: string, comments: LineComment[]): Promise<AiResult<AcceptanceEvent>> =>
     ipcRenderer.invoke('agent:accept', sid, verdict, note, comments),
   /** 用系统浏览器打开交付卡上的 PR、CI 链接（只认 GitHub） */

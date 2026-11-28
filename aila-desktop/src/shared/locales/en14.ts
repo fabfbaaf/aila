@@ -79,5 +79,20 @@ export const EN14: Record<string, string> = {
   "它的": "Its own",
   "你回答：可以": "You answered yes",
   "你回答：不行": "You answered no",
-  "不行": "No"
+  "不行": "No",
+  "动到 {areas}": "Touches {areas}",
+  "{name}（{n} 个文件）": "{name} ({n} files)",
+  "代码索引里还没有这个文件（新建的，或者索引还没更新）": "Not in the code index yet (new, or the index hasn't caught up)",
+  "调用它的：{list}": "Called by: {list}",
+  " 等 {n} 个": " and {n} in all",
+  "它调用：{list}": "Calls: {list}",
+  "接口：{list}": "Endpoints: {list}",
+  "用到它的测试：{list}": "Tests using it: {list}",
+  "别的文件没有用到它": "No other file uses it",
+  "影响范围": "Impact",
+  "正在看代码图……": "Reading the code graph…",
+  "另外 {n} 个文件调用或引用了这些改动，可能受影响": "{n} other files call or import these changes and may be affected",
+  "经过的接口": "Endpoints involved",
+  "用到它们的测试": "Tests using them",
+  "没算出影响范围。": "Couldn't work out the impact."
 }

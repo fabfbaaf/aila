@@ -30,7 +30,7 @@ import type {
 import type { AiResult } from '../shared/settings'
 import type { ClaudeQuotaConfig, ProviderQuota, QuotaRecord } from '../shared/providerQuotas'
 import type { McpPreviewItem, McpServerInfo } from '../shared/mcp'
-import type { AcceptanceEvent, DeliveryCard, LineComment, Verdict } from '../shared/delivery'
+import type { AcceptanceEvent, DeliveryCard, Impact, LineComment, Verdict } from '../shared/delivery'
 import type { PreviewList, ResolvedPreview } from '../shared/preview'
 import { cleanConflicts, type ConflictMap } from '../shared/conflicts'
 import type { CatalogListing, Companion, ExtensionList, ExtensionPlan, ExtensionUpdate } from '../shared/extensions'
@@ -193,6 +193,11 @@ export class AgentRelay {
   async conflicts(): Promise<AiResult<ConflictMap>> {
     const r = await this.call<unknown>('GET', '/agent/conflicts', undefined, 30000)
     return r.ok ? { ok: true, data: cleanConflicts(r.data) } : (r as AiResult<ConflictMap>)
+  }
+
+  /** 交付卡上的影响范围（可能要先把项目索引更新一下，慢一点） */
+  impact(sid: string): Promise<AiResult<Impact>> {
+    return this.call('GET', `/agent/sessions/${encodeURIComponent(sid)}/impact`, undefined, 60000)
   }
 
   delivery(sid: string, ci: boolean): Promise<AiResult<DeliveryCard>> {

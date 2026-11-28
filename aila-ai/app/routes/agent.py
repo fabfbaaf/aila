@@ -3,6 +3,7 @@
   POST   /agent/sessions                   新建会话 {cwd, mode, isolate（在新分支上做）}
   POST   /agent/sessions/{id}/merge        在新分支上做时：跑测试、合并回你的代码 {run_tests}
   POST   /agent/sessions/{id}/discard      放弃分支（你的代码保持原样）
+  GET    /agent/sessions/{id}/impact       交付卡上的影响范围：改过的文件在代码图里连着哪些（项目要先加进「项目」页）
   GET    /agent/sessions/{id}/delivery     交付卡：改了哪些文件和 diff、最后一次测试、PR 和 CI、验收结论（?ci=false 不问 CI）
   GET    /agent/sessions/{id}/previews     做出来的东西：本机网址（在不在跑）、新建改过的网页图片文档、这个任务的端口
   POST   /agent/sessions/{id}/previews/resolve 点了第几个 {kind: url|file, index}：交回重新查过的地址或路径（桌面端拿去打开）
@@ -350,6 +351,18 @@ async def resolve_preview(sid: str, req: PreviewPick, rt: Runtime = Depends(get_
         return await rt.resolve_preview(sid, req.kind, req.index)
     except RuntimeError_ as err:
         raise HTTPException(404 if rt.store.get(sid) is None else 409, str(err)) from err
+
+
+@router.get("/sessions/{sid}/impact")
+async def impact(sid: str, rt: Runtime = Depends(get_runtime)) -> dict:
+    """交付卡上的影响范围：改过的文件在代码图里连着哪些（调用它的、它调用的、接口、测试）"""
+    try:
+        found = await rt.impact(sid)
+    except RuntimeError_ as err:
+        raise HTTPException(404 if rt.store.get(sid) is None else 409, str(err)) from err
+    if found.get("note"):
+        found["note"] = localize(found["note"])
+    return found
 
 
 @router.post("/sessions/{sid}/acceptance")
