@@ -13,7 +13,7 @@ import { MAX_COLLABORATORS, agentModes, MODE_HINTS as MODE_HINTS_RAW, MODE_LABEL
 const MODE_LABELS = localized(MODE_LABELS_RAW)
 const MODE_HINTS = localized(MODE_HINTS_RAW)
 import { commandMenu, pickOnEnter, SOURCE_LABEL, type MenuItem } from './commands'
-import { Transcript, endStats, endText, type EndItem, type ToolItem, type UndoPreview } from './fold'
+import { Transcript, endStats, endText, engineUsageLine, type EndItem, type ToolItem, type UndoPreview } from './fold'
 import { renderMarkdown } from './markdown'
 import { newTaskRequest } from '../shell/intents'
 import { createAgentSource, type ProjectChoice } from './source'
@@ -974,7 +974,7 @@ const menuClosed = ref(false)
 const menu = computed<MenuItem[]>(() =>
   menuClosed.value || !current.value || running.value
     ? []
-    : commandMenu(text.value, commandList.value?.commands ?? [], current.value.kind === 'computer')
+    : commandMenu(text.value, commandList.value?.commands ?? [], current.value.kind === 'computer', 8, current.value.engine ? t.value.engineCommands : null)
 )
 /** 展开看过「发了什么」的自定义命令 */
 const openCommands = reactive(new Set<string>())
@@ -1300,6 +1300,10 @@ onBeforeUnmount(() => {
             <div v-else-if="item.kind === 'user'" class="user">{{ item.text }}</div>
             <!-- eslint-disable-next-line vue/no-v-html：renderMarkdown 先整段转义，只插入固定的几种标签 -->
             <div v-else-if="item.kind === 'text'" class="md" :class="{ streaming: item.live }" v-html="renderMarkdown(item.text)"></div>
+            <details v-else-if="item.kind === 'thought'" class="thought" :open="item.live">
+              <summary>{{ item.live ? tr('在想…') : tr('想了什么') }}</summary>
+              <div class="thought-body">{{ item.text }}</div>
+            </details>
             <PlanCard
               v-else-if="item.kind === 'tool' && item.key === latestPlanKey && plan"
               :plan="plan"
@@ -1349,6 +1353,9 @@ onBeforeUnmount(() => {
       <div v-if="error" class="error" @click="error = ''">{{ error }}</div>
 
       <footer v-if="current" class="composer">
+        <div v-if="!running && t.suggestions.length" class="suggestions" :aria-label="tr('它建议的下一句')">
+          <button v-for="(s, i) in t.suggestions" :key="i" type="button" :title="tr('填进输入框，不直接发')" @click="text = s">{{ s }}</button>
+        </div>
         <div class="box">
           <div v-if="menu.length" class="cmd-menu" role="listbox" :aria-label="tr('命令')">
             <button
@@ -1513,6 +1520,12 @@ onBeforeUnmount(() => {
         <h3>{{ tr('上下文账本') }}</h3>
         <LedgerPanel :ledger="ledger" :steps="t.steps" :totals="usage" />
         <button class="ghost" :disabled="running || undoBusy" :title="tr('用一份交接说明代替前面的对话（快满时会自动做）')" @click="compactNow">{{ tr('压缩上下文') }}</button>
+      </section>
+      <section v-else-if="t.engineUsage" class="engine-usage">
+        <h3>{{ tr('用量') }}</h3>
+        <p class="dim">{{ tr('{name} 报的：上下文 {context}', { name: engineName, context: engineUsageLine(t.engineUsage).context }) }}</p>
+        <div class="bar"><i :style="{ width: engineUsageLine(t.engineUsage).percent + '%' }"></i></div>
+        <p v-if="engineUsageLine(t.engineUsage).cost" class="dim">{{ tr('这个会话一共花了 {cost}', { cost: engineUsageLine(t.engineUsage).cost }) }}</p>
       </section>
     </aside>
 
@@ -2680,6 +2693,66 @@ code {
 }
 
 /* 输入框：一个圆角盒子，下面一条工具栏 */
+.thought {
+  margin: 4px 0;
+  color: var(--dim);
+  font-size: 12.5px;
+}
+
+.thought summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.thought-body {
+  margin: 4px 0 0;
+  padding: 6px 10px;
+  border-left: 2px solid var(--line-strong);
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow: auto;
+}
+
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 6px;
+}
+
+.suggestions button {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 3px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.suggestions button:hover {
+  border-color: var(--accent);
+}
+
+.engine-usage .bar {
+  height: 6px;
+  margin: 6px 0 4px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.engine-usage .bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
 .composer {
   padding: 4px 22px 16px;
 }

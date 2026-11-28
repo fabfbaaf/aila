@@ -94,6 +94,8 @@ export type Item =
   | { kind: 'user'; key: string; text: string; review?: boolean; tag?: 'review' | 'plan' | 'stage' | 'command'; detail?: string }
   | MergeItem
   | { kind: 'text'; key: string; text: string; live: boolean }
+  /** 思考过程（艾拉自己的推理模型、本机 Agent 的 agent_thought_chunk 都是 reasoning_delta + assistant.reasoning） */
+  | { kind: 'thought'; key: string; text: string; live: boolean }
   | ToolItem
   | EndItem
   | { kind: 'undo'; key: string; result: AgentUndoEvent }
@@ -206,6 +208,12 @@ export class Transcript {
   /** 写在日志里的事件（执行轨迹要用）；每一步的输入和命中缓存（上下文账本要用） */
   events: AgentEvent[] = []
   steps: { prompt: number; hit: number }[] = []
+  /** 本机 Agent 自己的斜杠命令（engine_commands，最新的那份） */
+  engineCommands: { name: string; description: string; hint?: string }[] = []
+  /** 本机 Agent 报的用量：上下文用了多少、一共多大、花了多少（engine_usage，最近一轮的） */
+  engineUsage: { used: number; size: number; cost?: number; currency?: string } | null = null
+  /** 它建议的下一句（engine_suggestions）；你说了下一句就清掉 */
+  suggestions: string[] = []
 
   private calls = new Map<string, { name: string; args: Record<string, unknown> }>()
   private tools = new Map<string, ToolItem>()
@@ -258,9 +266,33 @@ export class Transcript {
         else if (typeof e.command === 'string')
           this.items.push({ kind: 'user', key: this.key(), text: String(e.title ?? `/${e.command}`), tag: 'command', detail: String(e.text ?? '') })
         else this.items.push({ kind: 'user', key: this.key(), text: String(e.text ?? '') })
+        this.suggestions = []
         this.turn = newTurn(Number(e.t ?? 0), e.seq)
         this.turnNo++
         this.running = true
+        break
+      case 'reasoning_delta': {
+        const last = this.items[this.items.length - 1]
+        if (last?.kind === 'thought' && last.live) last.text += String(e.text ?? '')
+        else this.items.push({ kind: 'thought', key: this.key(), text: String(e.text ?? ''), live: true })
+        break
+      }
+      case 'engine_commands':
+        this.engineCommands = Array.isArray(e.commands)
+          ? (e.commands as { name: unknown; description: unknown; hint?: unknown }[])
+              .filter((c) => c && typeof c.name === 'string')
+              .map((c) => ({ name: String(c.name), description: String(c.description ?? ''), ...(c.hint ? { hint: String(c.hint) } : {}) }))
+          : []
+        break
+      case 'engine_usage':
+        this.engineUsage = {
+          used: Number(e.used ?? 0),
+          size: Number(e.size ?? 0),
+          ...(typeof e.cost === 'number' ? { cost: e.cost, currency: String(e.currency ?? '') } : {})
+        }
+        break
+      case 'engine_suggestions':
+        this.suggestions = Array.isArray(e.items) ? (e.items as unknown[]).map(String).filter((s) => s.trim()).slice(0, 4) : []
         break
       case 'text_delta': {
         const last = this.items[this.items.length - 1]
@@ -271,6 +303,15 @@ export class Transcript {
       case 'assistant': {
         this.turn.steps++
         const text = String(e.text ?? '')
+        const reasoning = typeof e.reasoning === 'string' ? e.reasoning : ''
+        const thinking = [...this.items].reverse().find((i): i is Extract<Item, { kind: 'thought' }> => i.kind === 'thought' && i.live)
+        if (thinking) {
+          if (reasoning) thinking.text = reasoning
+          thinking.live = false
+        } else if (reasoning.trim()) {
+          this.closeText()
+          this.items.push({ kind: 'thought', key: this.key(), text: reasoning, live: false }) // 回看日志：想的在说的前面
+        }
         const last = this.items[this.items.length - 1]
         if (last?.kind === 'text' && last.live) {
           last.text = text
@@ -503,12 +544,20 @@ export class Transcript {
 
   private closeText(): void {
     const last = this.items[this.items.length - 1]
-    if (last?.kind === 'text') last.live = false
+    if (last?.kind === 'text' || last?.kind === 'thought') last.live = false
   }
 
   private key(): string {
     return `i${this.n++}`
   }
+}
+
+/** 本机 Agent 报的用量念成一行：上下文用了多少（占几成）、一共花了多少 */
+export function engineUsageLine(u: { used: number; size: number; cost?: number; currency?: string }): { context: string; percent: number; cost: string } {
+  const percent = u.size > 0 ? Math.min(100, Math.round((u.used / u.size) * 100)) : 0
+  const context = u.size > 0 ? `${compact(u.used)} / ${compact(u.size)}（${percent}%）` : compact(u.used)
+  const money = typeof u.cost === 'number' ? `${u.currency === 'USD' || !u.currency ? '$' : u.currency + ' '}${u.cost.toFixed(u.cost < 1 ? 3 : 2)}` : ''
+  return { context, percent, cost: money }
 }
 
 export function compact(n: number): string {

@@ -46,5 +46,13 @@ export const EN14: Record<string, string> = {
   "（跑过的命令退不回去）": " (commands that ran can't be undone)",
   "你验收过": "You accepted",
   "你退回过": "You sent back",
-  "把这一阶段改过的文件退回到上一阶段做完时，再从头做这一阶段（跑过的命令退不回去）": "Roll back the files this stage changed to where the last stage ended, then start this stage over (commands that ran can't be undone)"
+  "把这一阶段改过的文件退回到上一阶段做完时，再从头做这一阶段（跑过的命令退不回去）": "Roll back the files this stage changed to where the last stage ended, then start this stage over (commands that ran can't be undone)",
+  "在想…": "Thinking…",
+  "想了什么": "What it thought",
+  "它建议的下一句": "Suggested next prompts",
+  "填进输入框，不直接发": "Fill the box without sending",
+  "用量": "Usage",
+  "{name} 报的：上下文 {context}": "Reported by {name}: context {context}",
+  "这个会话一共花了 {cost}": "This session has cost {cost} so far",
+  "它的": "Its own"
 }
