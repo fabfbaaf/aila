@@ -95,5 +95,9 @@ export const EN14: Record<string, string> = {
   "经过的接口": "Endpoints involved",
   "用到它们的测试": "Tests using them",
   "没算出影响范围。": "Couldn't work out the impact.",
-  "{n} 个任务等你确认": "{n} tasks waiting for you"
+  "{n} 个任务等你确认": "{n} tasks waiting for you",
+  "出方案用的模型": "Planning model",
+  "审查用的模型": "Review model",
+  "「出方案」那一轮用：想得深一点的推理模型合适；按计划一阶段一阶段做时还用编程的模型": "Used for the planning turn. A deeper reasoning model fits; the stages themselves still use the coding model",
+  "/review 那一轮用：换一家模型来审，更容易看出写代码的那个看漏的地方": "Used for /review. A different model is better at catching what the coding model missed"
 }
