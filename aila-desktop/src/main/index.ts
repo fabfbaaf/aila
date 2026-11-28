@@ -117,7 +117,8 @@ import type { SocketLike } from './cloud/sync'
 import { createServiceKeeper, serviceLocator } from './serviceNode'
 import { ModelDownloader } from './models'
 import { registerServiceIpc } from './serviceIpc'
-import { openWorkPreview, revealWork, studio, WORK_ID } from './studio'
+import { openCreation, openWorkPreview, revealWork, studio, WORK_ID } from './studio'
+import { CREATION_FILES, CREATION_ID, type CreationFile } from '../shared/creation'
 import type { LifeState } from '../shared/studio'
 import { createMainLog } from './mainLog'
 
@@ -1673,6 +1674,21 @@ function registerIpc(): void {
   // 她的作品、日记：看、删、打开、现在就做一件只认主窗口；气泡里点「看看」从角色窗口来，只是打开作品页
   const workOk = (id: unknown): id is string => typeof id === 'string' && WORK_ID.test(id)
   const nope = { ok: false, error: tm('只有主窗口能用') }
+  const creationId = (id: unknown): id is string => typeof id === 'string' && CREATION_ID.test(id)
+  ipcMain.handle('creation:list', (e, kind: unknown) => (
+    fromMain(e) && (kind === 'proposal' || kind === 'video') ? studio.creations(AI_URL, kind) : nope
+  ))
+  ipcMain.handle('creation:start', (e, brief) => (
+    fromMain(e) && brief && typeof brief === 'object' ? studio.create(AI_URL, brief) : nope
+  ))
+  ipcMain.handle('creation:action', (e, id: unknown, action: unknown, feedback: unknown) => (
+    fromMain(e) && creationId(id) && (action === 'approve' || action === 'revise' || action === 'stop')
+      && typeof feedback === 'string' ? studio.creationAction(AI_URL, id, action, feedback) : nope
+  ))
+  ipcMain.handle('creation:open', (e, id: unknown, name?: CreationFile) => (
+    fromMain(e) && creationId(id) && (name === undefined || CREATION_FILES.includes(name))
+      ? openCreation(AI_URL, id, name) : nope
+  ))
   ipcMain.handle('studio:list', (e) => (fromMain(e) ? studio.works(AI_URL) : nope))
   ipcMain.handle('studio:get', (e, id: unknown) => (fromMain(e) && workOk(id) ? studio.work(AI_URL, id) : nope))
   ipcMain.handle('studio:delete', (e, id: unknown) => (fromMain(e) && workOk(id) ? studio.remove(AI_URL, id) : nope))

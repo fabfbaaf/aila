@@ -29,6 +29,7 @@ from .config import load_settings
 from .confirm import Confirmations
 from .knowledge.rerank import Score, local_reranker
 from .knowledge import KnowledgeBase, knowledge_skill
+from .creations import Creations
 from .llm import ChatModel, CoderModel, MockModel, OpenAICompatibleModel
 from .memory.episodes import Digester
 from .memory.store import MemoryStore
@@ -141,10 +142,10 @@ async def stop_catalog() -> None:
 # ---------- 编程 Agent ----------
 
 
-def get_coder_model() -> CoderModel:
+def get_coder_model(model: str = "") -> CoderModel:
     if settings.mock:
         return MockCoderModel()
-    name = settings.coder_model or settings.llm_model
+    name = model or settings.coder_model or settings.llm_model
     return OpenAICompatibleModel(replace(settings, llm_model=name))
 
 
@@ -154,6 +155,11 @@ def get_coder_fast_model() -> CoderModel:
         return MockCoderModel()
     name = settings.coder_fast_model or settings.coder_model or settings.llm_model
     return OpenAICompatibleModel(replace(settings, llm_model=name))
+
+
+@lru_cache
+def get_creations() -> Creations:
+    return Creations(settings.data_dir, get_coder_model, video=get_runtime().video)
 
 
 @lru_cache

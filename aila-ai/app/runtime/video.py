@@ -90,6 +90,10 @@ def _prepare_archive(root: Path, archive: Archive, files: tuple[str, ...], packa
     return target
 
 
+class VideoError(ValueError):
+    """渲染、检查或验收失败，可以展示给用户。"""
+
+
 class VideoRuntime:
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
@@ -122,6 +126,37 @@ class VideoRuntime:
             raise ValueError("这个系统上需要已有的 Node.js 22+ 和 FFmpeg（含 ffprobe）才能渲染。")
         return [npm, *args], ffprobe, env
 
+    async def render(self, project: Path, output: Path) -> str:
+        """任务工具和作品页共用检查、渲染、验收和发布流程。"""
+        cli, ffprobe, env = await self._command()
+        report_progress("正在检查视频工程")
+        check = await run_argv([*cli, "check", str(project)], self.root, 240, env=env)
+        if check.exit_code != 0:
+            raise VideoError(f"视频检查没通过。以下是渲染器输出：\n{check.render(240)}")
+        with TemporaryDirectory(prefix=".aila-render-", dir=output.parent) as tmp:
+            staged = Path(tmp) / "video.mp4"
+            report_progress("正在渲染 MP4")
+            result = await run_argv([*cli, "render", str(project), "--quality", "delivery", "-o", str(staged)],
+                                    self.root, 600, env=env)
+            if result.exit_code != 0 or not staged.is_file():
+                raise VideoError(f"视频渲染没完成。以下是渲染器输出：\n{result.render(600)}")
+            probe = await run_argv([ffprobe, "-v", "error", "-show_entries",
+                                    "format=duration:stream=codec_type,width,height", "-of", "json", str(staged)],
+                                   project, 20, env=env)
+            if probe.exit_code != 0:
+                raise VideoError("渲染完成，但读取不到有效的视频文件。")
+            data = json.loads(probe.output)
+            video = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), None)
+            duration = float(data.get("format", {}).get("duration", 0))
+            if not video or duration <= 0 or not video.get("width") or not video.get("height"):
+                raise VideoError("渲染文件缺少有效的视频轨。")
+            # 同一个目标被两个任务同时选择时，只让先完成的写入。
+            if sys.platform == "win32":
+                staged.rename(output)
+            else:
+                os.link(staged, output)
+        return f"MP4 已保存到 {output}\n{video['width']} × {video['height']}，{duration:.2f} 秒。"
+
     def tool(self, workspace: Workspace) -> CodingTool:
         def paths(args: dict[str, Any]) -> tuple[Path, Path]:
             project = workspace.resolve(str(args.get("project", "")), for_write=True)
@@ -145,34 +180,9 @@ class VideoRuntime:
         async def render(args: dict[str, Any]) -> Outcome:
             try:
                 project, output = paths(args)
-                cli, ffprobe, env = await self._command()
-                report_progress("正在检查视频工程")
-                check = await run_argv([*cli, "check", str(project)], self.root, 240, env=env)
-                if check.exit_code != 0:
-                    return Outcome("视频检查没通过。以下是渲染器输出：\n" + check.render(240), ok=False)
-                with TemporaryDirectory(prefix=".aila-render-", dir=output.parent) as tmp:
-                    staged = Path(tmp) / "video.mp4"
-                    report_progress("正在渲染 MP4")
-                    result = await run_argv([*cli, "render", str(project), "--quality", "delivery", "-o", str(staged)],
-                                            self.root, 600, env=env)
-                    if result.exit_code != 0 or not staged.is_file():
-                        return Outcome("视频渲染没完成。以下是渲染器输出：\n" + result.render(600), ok=False)
-                    probe = await run_argv([ffprobe, "-v", "error", "-show_entries",
-                                            "format=duration:stream=codec_type,width,height", "-of", "json", str(staged)],
-                                           project, 20, env=env)
-                    if probe.exit_code != 0:
-                        return Outcome("渲染完成，但读取不到有效的视频文件。", ok=False)
-                    data = json.loads(probe.output)
-                    video = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), None)
-                    duration = float(data.get("format", {}).get("duration", 0))
-                    if not video or duration <= 0 or not video.get("width") or not video.get("height"):
-                        return Outcome("渲染文件缺少有效的视频轨。", ok=False)
-                    # 同一个目标被两个任务同时选择时，只让先完成的写入。
-                    if sys.platform == "win32":
-                        staged.rename(output)
-                    else:
-                        os.link(staged, output)
-                return Outcome(f"MP4 已保存到 {output}\n{video['width']} × {video['height']}，{duration:.2f} 秒。")
+                return Outcome(await self.render(project, output))
+            except VideoError as err:
+                return Outcome(str(err), ok=False)
             except (OSError, WorkspaceError, ValueError, zipfile.BadZipFile) as err:
                 return Outcome(f"视频没导出：{err}", ok=False)
 

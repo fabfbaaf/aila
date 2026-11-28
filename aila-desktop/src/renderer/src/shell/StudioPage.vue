@@ -16,12 +16,13 @@ import { renderMarkdown } from '../agent/markdown'
 import BrandMark from '../theme/BrandMark.vue'
 import { weekOf, type ReviewEntry } from '../../../shared/review'
 import { createStudioSource } from './studioSource'
+import CreationPanel from './CreationPanel.vue'
 
 const props = defineProps<{ work?: string }>()
 const emit = defineEmits<{ go: [route: { page: 'settings'; section: 'desktop' }] }>()
 
 const source = createStudioSource()
-const tab = ref<'works' | 'diary' | 'review'>('works')
+const tab = ref<'works' | 'diary' | 'review' | 'proposal' | 'video'>('works')
 const reviews = ref<ReviewEntry[]>([])
 const writing = ref(false)
 const copied = ref('')
@@ -181,6 +182,8 @@ onDeactivated(() => window.clearInterval(timer))
       <b>{{ t('她的作品') }}</b>
       <nav class="tabs" role="tablist">
         <button role="tab" :aria-selected="tab === 'works'" :class="{ on: tab === 'works' }" @click="tab = 'works'">{{ t('作品') }}</button>
+        <button role="tab" :aria-selected="tab === 'proposal'" :class="{ on: tab === 'proposal' }" @click="tab = 'proposal'">{{ t('做方案和 PPT') }}</button>
+        <button role="tab" :aria-selected="tab === 'video'" :class="{ on: tab === 'video' }" @click="tab = 'video'">{{ t('做演示视频') }}</button>
         <button role="tab" :aria-selected="tab === 'diary'" :class="{ on: tab === 'diary' }" @click="tab = 'diary'">{{ t('日记') }}</button>
         <button role="tab" :aria-selected="tab === 'review'" :class="{ on: tab === 'review' }" @click="tab = 'review'">{{ t('回顾') }}</button>
       </nav>
@@ -273,6 +276,7 @@ onDeactivated(() => window.clearInterval(timer))
       </div>
     </template>
 
+    <CreationPanel v-else-if="tab === 'proposal' || tab === 'video'" :key="tab" :kind="tab" />
     <section v-else-if="tab === 'review'" class="diary">
       <div class="review-bar">
         <span class="hint">{{ t('每周五晚上六点以后她写一份这周的回顾：做了什么、还没做完、下周约好的事，改两句就能当周报（设置 → 桌面里可以关掉）。') }}</span>
@@ -315,6 +319,7 @@ onDeactivated(() => window.clearInterval(timer))
 
 .bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 16px 22px 12px;
@@ -327,6 +332,7 @@ onDeactivated(() => window.clearInterval(timer))
 
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--ui-line);

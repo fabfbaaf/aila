@@ -152,7 +152,8 @@ class ExternalAgent:
             if model:
                 yield self.session.append({"type": "task_model", "model": model})
             coordination = str((extra or {}).get("collaboration_prompt", ""))
-            prefix = (ASK_NOTE if self._fresh and self.engine.ask_note and not coordination else "") + self._handoff_note()
+            direct = coordination or (extra or {}).get("creation_draft")
+            prefix = (ASK_NOTE if self._fresh and self.engine.ask_note and not direct else "") + self._handoff_note()
             prompt = prefix + (coordination + "\n\n" if coordination else "") + text
             self._fresh = False
             task = asyncio.ensure_future(self._conn.prompt(session_id=self._sid,

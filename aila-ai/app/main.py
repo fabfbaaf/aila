@@ -20,7 +20,7 @@ from .i18n import localize
 
 from . import deps
 from .deps import get_confirmations, get_ears, get_embedder, get_knowledge, get_model, get_registry, get_voice
-from .routes import agenda, agent, android, chat, schedules, code, computer, discoveries, extensions, knowledge, phone, quotas, screen, settings, studio, taskwork, voice
+from .routes import agenda, agent, android, chat, schedules, code, computer, creations, discoveries, extensions, knowledge, phone, quotas, screen, settings, studio, taskwork, voice
 from .routes.chat import ChatMessage, ChatRequest, build_messages
 from .runtime.taskwork import STATE_FILE
 from .security import LocalOnly
@@ -50,6 +50,8 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await deps.get_phone_server().stop()
     await deps.stop_mcp()
     await deps.stop_catalog()
+    if deps.get_creations.cache_info().currsize:
+        await deps.get_creations().shutdown()
     if deps.get_runtime.cache_info().currsize:  # 正在做的编程任务：打断（日志会补完整，下次可以接着做）
         await deps.get_runtime().shutdown()
     if deps.get_browser.cache_info().currsize:  # 打开过浏览器的话关掉
@@ -78,6 +80,7 @@ app.include_router(taskwork.router)
 app.include_router(quotas.router)
 app.include_router(computer.router)
 app.include_router(studio.router)
+app.include_router(creations.router)
 app.include_router(discoveries.router)
 app.include_router(extensions.router)
 app.include_router(phone.router)

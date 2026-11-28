@@ -38,6 +38,7 @@ import type {
 import type { VoiceMenuAction, VoiceMenuState } from '../shared/voice'
 import type { McpPreviewItem, McpServerInfo } from '../shared/mcp'
 import type { ClaudeQuotaConfig, ProviderQuota, QuotaRecord } from '../shared/providerQuotas'
+import type { Creation, CreationAction, CreationBrief, CreationFile, CreationKind } from '../shared/creation'
 import type { DiaryEntry, Work, WorkDetail } from '../shared/studio'
 import type { ReviewEntry } from '../shared/review'
 import type { AcceptanceEvent, DeliveryCard, LineComment, Verdict } from '../shared/delivery'
@@ -328,6 +329,11 @@ const api = {
   /** 从任何窗口打开工作窗口（可以指定会话） */
   openAgent: (sid?: string): void => ipcRenderer.send('agent:open', sid),
   // 她的作品、日记（主窗口的作品页用；studioShow 是气泡里点「看看」）
+  creationList: (kind: CreationKind): Promise<AiResult<Creation[]>> => ipcRenderer.invoke('creation:list', kind),
+  creationStart: (brief: CreationBrief): Promise<AiResult<Creation>> => ipcRenderer.invoke('creation:start', brief),
+  creationAction: (id: string, action: CreationAction, feedback: string): Promise<AiResult<Creation>> =>
+    ipcRenderer.invoke('creation:action', id, action, feedback),
+  creationOpen: (id: string, name?: CreationFile): Promise<AiResult<{ ok: boolean }>> => ipcRenderer.invoke('creation:open', id, name),
   studioList: (): Promise<AiResult<Work[]>> => ipcRenderer.invoke('studio:list'),
   studioGet: (id: string): Promise<AiResult<WorkDetail>> => ipcRenderer.invoke('studio:get', id),
   studioDelete: (id: string): Promise<AiResult<{ ok: boolean }>> => ipcRenderer.invoke('studio:delete', id),

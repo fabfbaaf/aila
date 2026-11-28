@@ -7,6 +7,8 @@
  */
 
 import { BrowserWindow, session, shell } from 'electron'
+import { basename, dirname, isAbsolute } from 'node:path'
+import type { Creation, CreationAction, CreationBrief, CreationFile, CreationKind } from '../shared/creation'
 import type { AiResult } from '../shared/settings'
 import type { DiaryEntry, Work, WorkDetail } from '../shared/studio'
 import type { ReviewEntry } from '../shared/review'
@@ -35,6 +37,10 @@ export interface StartWorkBody {
 }
 
 export const studio = {
+  creations: (aiUrl: string, kind: CreationKind) => call<Creation[]>(aiUrl, 'GET', `/studio/creations?kind=${enc(kind)}`),
+  create: (aiUrl: string, brief: CreationBrief) => call<Creation>(aiUrl, 'POST', '/studio/creations', brief),
+  creationAction: (aiUrl: string, id: string, action: CreationAction, feedback: string) =>
+    call<Creation>(aiUrl, 'POST', `/studio/creations/${enc(id)}/action?action=${enc(action)}`, { feedback }),
   works: (aiUrl: string) => call<Work[]>(aiUrl, 'GET', '/studio/works'),
   work: (aiUrl: string, id: string) => call<WorkDetail>(aiUrl, 'GET', `/studio/works/${enc(id)}`),
   // 挑点子要问一次大模型：多给点时间
@@ -46,6 +52,22 @@ export const studio = {
     call<DiaryEntry>(aiUrl, 'POST', '/studio/diary', { day, facts }, 60_000),
   reviews: (aiUrl: string) => call<ReviewEntry[]>(aiUrl, 'GET', '/studio/reviews'),
   writeReview: (aiUrl: string, body: ReviewBody) => call<ReviewEntry>(aiUrl, 'POST', '/studio/reviews', body, 90_000)
+}
+
+/** 打开这次创作的导出目录或白名单中的交付物。 */
+export async function openCreation(aiUrl: string, id: string, filename?: CreationFile): Promise<AiResult<{ ok: boolean }>> {
+  const query = filename ? `?filename=${enc(filename)}` : ''
+  const result = await call<{ path: string }>(aiUrl, 'GET', `/studio/creations/${enc(id)}/location${query}`)
+  const path = result.data?.path
+  if (!result.ok || !path) return { ok: false, error: result.error ?? tm('找不到这个交付文件。') }
+  const folder = filename ? dirname(path) : path
+  const item = dirname(folder)
+  if (!isAbsolute(path) || basename(folder) !== 'output' || basename(item) !== id
+      || basename(dirname(item)) !== 'creations' || (filename && basename(path) !== filename)) {
+    return { ok: false, error: tm('找不到这个交付文件。') }
+  }
+  const error = await shell.openPath(path)
+  return error ? { ok: false, error } : { ok: true, data: { ok: true } }
 }
 
 /** 作品 id 的样子（和 AI 服务、shared/shell.ts 一样） */
