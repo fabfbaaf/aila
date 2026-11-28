@@ -102,8 +102,10 @@ def clean_env() -> dict[str, str]:
     return env
 
 
-async def run(shell: Shell, command: str, cwd: Path, timeout: float = DEFAULT_TIMEOUT) -> CommandResult:
-    return await run_argv(shell.argv(command), cwd, timeout)
+async def run(shell: Shell, command: str, cwd: Path, timeout: float = DEFAULT_TIMEOUT,
+              extra_env: dict[str, str] | None = None) -> CommandResult:
+    """extra_env：加在干净环境上的几个变量（这个任务的端口）"""
+    return await run_argv(shell.argv(command), cwd, timeout, env={**clean_env(), **extra_env} if extra_env else None)
 
 
 async def run_argv(argv: list[str], cwd: Path, timeout: float = DEFAULT_TIMEOUT,
@@ -330,7 +332,7 @@ class BackgroundJobs:
         self._closed = False
         self._on_close = on_close
 
-    async def start(self, shell: Shell, command: str, cwd: Path) -> Job:
+    async def start(self, shell: Shell, command: str, cwd: Path, extra_env: dict[str, str] | None = None) -> Job:
         async with self._lock:
             if self._closed:
                 raise JobLimitError("运行时已经关闭，不能再启动后台任务。")
@@ -344,7 +346,7 @@ class BackgroundJobs:
             else:
                 kwargs["start_new_session"] = True
             spawn = asyncio.create_task(asyncio.create_subprocess_exec(
-                *shell.argv(command), cwd=cwd, env=clean_env(), stdin=asyncio.subprocess.DEVNULL,
+                *shell.argv(command), cwd=cwd, env={**clean_env(), **(extra_env or {})}, stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, **kwargs,
             ))
             interrupted = False

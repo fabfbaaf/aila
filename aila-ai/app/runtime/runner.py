@@ -7,6 +7,7 @@
 
 import asyncio
 import logging
+import secrets
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -44,6 +45,7 @@ from .memory import ProjectMemory, project_key, remember_tool
 from ..memory.episodes import coding_context, task_episode
 from ..memory.store import MemoryStore
 from ..tools.search import SearchProvider
+from . import preview as previewmod
 from .planning import (MAX_CONTINUES, PLAN_PROMPT, REDO_NOTE, RESTART_WHY, cut_off, plan_state, plan_title, plan_tools,
                        restart_text, resumed_after_restart, stage_edits, stage_message)
 from .loop import Agent, AgentConfig, Hooks
@@ -152,6 +154,8 @@ class Runtime:
         self._reviewing: dict[str, Mode] = {}
         # 跨 Agent 派工：本机 Agent 当主 Agent 时给它挂的派工工具（dispatch.py）；bridge_url 是艾拉自己的地址
         self.dispatch = Dispatch(self, bridge_url)
+        # 每个项目任务一段自己的端口（preview.py），起开发服务器不和别的任务撞
+        self.ports = previewmod.PortBook(data_dir / "ports.json")
         self.taskwork = TaskWork(self)
 
     # ---------- 会话 ----------
@@ -206,18 +210,28 @@ class Runtime:
             session = self.store.create(root, mode, model.name,
                                         build_computer_context(root, computer_shell().label, self.computer_inventory) + skill_note + note,
                                         {"kind": "computer", **skill_meta})
-        elif not isolate and branch is None:
-            session = self.store.create(root, mode, model.name,
-                                        build_context(root, self.shell.label) + self.memory.context(root)
-                                        + self._recall(root) + skill_note + note, skill_meta)
         else:
+            pending = f"new-{secrets.token_hex(6)}"
+            first, last = self.ports.allocate(pending)
+            ports = previewmod.port_note(first, last)
+            skill_meta = {**skill_meta, "ports": [first, last]}
             try:
-                info = BranchInfo.of(branch) if branch is not None else open_branch(root, self.work_dir)
-            except BranchError as err:
-                raise RuntimeError_(str(err)) from err
-            context = (build_context(info.workdir, self.shell.label) + BRANCH_NOTE.format(branch=info.branch, project=root)
-                       + self.memory.context(root) + self._recall(root) + skill_note + note)
-            session = self.store.create(root, mode, model.name, context, {"branch": asdict(info), **skill_meta})
+                if not isolate and branch is None:
+                    session = self.store.create(root, mode, model.name,
+                                                build_context(root, self.shell.label) + self.memory.context(root)
+                                                + self._recall(root) + ports + skill_note + note, skill_meta)
+                else:
+                    try:
+                        info = BranchInfo.of(branch) if branch is not None else open_branch(root, self.work_dir)
+                    except BranchError as err:
+                        raise RuntimeError_(str(err)) from err
+                    context = (build_context(info.workdir, self.shell.label) + BRANCH_NOTE.format(branch=info.branch, project=root)
+                               + self.memory.context(root) + self._recall(root) + ports + skill_note + note)
+                    session = self.store.create(root, mode, model.name, context, {"branch": asdict(info), **skill_meta})
+            except BaseException:
+                self.ports.release(pending)
+                raise
+            self.ports.rename(pending, session.id)
         if budget is not None:
             session.append({"type": "budget", "amount": budget})
         return session
@@ -385,13 +399,16 @@ class Runtime:
                      *self.dispatch.planning_tools(sid),
                      remember_tool(self.memory, session.cwd, session.id, lambda: self._last_user_seq(session)),
                      *bridge_tools(self.mcp), *skill_tools]
+        coding = CodingTools(workspace, computer_shell() if computer else self.shell, extra,
+                             snapshots=Snapshots(session.path.with_suffix(".snap")),
+                             on_close=browser.close if browser else None)
+        if isinstance(ports := session.events[0].get("ports"), list) and len(ports) == 2:
+            coding.env = previewmod.port_env(int(ports[0]), int(ports[1]))
         agent = Agent(
             session,
             self.model_factory(),
             # 记忆按你原来的项目记（在新分支上做时也是）
-            CodingTools(workspace, computer_shell() if computer else self.shell, extra,
-                        snapshots=Snapshots(session.path.with_suffix(".snap")),
-                        on_close=browser.close if browser else None),
+            coding,
             policy,  # type: ignore[arg-type]
             self.confirms,
             self.config,
@@ -462,6 +479,30 @@ class Runtime:
         gone = bool(session.events[0].get("branch")) and session.branch is None
         return await asyncio.to_thread(acceptance.card, root, list(session.events), session.branch, gone, with_ci)
 
+    def _preview_root(self, sid: str) -> tuple[Session, Path]:
+        session = self.store.get(sid)
+        if session is None:
+            raise RuntimeError_("没有这个会话。")
+        if session.kind == "computer":
+            raise RuntimeError_("电脑任务没有项目，不在这里打开做出来的东西。")
+        return session, (session.workdir if session.workdir.is_dir() else session.cwd)
+
+    async def previews(self, sid: str) -> dict:
+        """做出来的东西：本机网址（现在有没有在跑）、新建改过的网页图片文档、这个任务的端口（preview.py）"""
+        session, root = self._preview_root(sid)
+        ports = session.events[0].get("ports")
+        span = (int(ports[0]), int(ports[1])) if isinstance(ports, list) and len(ports) == 2 else None
+        return await asyncio.to_thread(previewmod.previews, list(session.events), root, span)
+
+    async def resolve_preview(self, sid: str, kind: str, index: int) -> dict:
+        """桌面端点了第几个：这里重新查一遍，交回真地址 / 真路径"""
+        session, root = self._preview_root(sid)
+        listing = await asyncio.to_thread(previewmod.previews, list(session.events), root, None, False)
+        found = previewmod.resolve(listing, root, kind, index)
+        if found is None:
+            raise RuntimeError_("这个已经打不开了（文件没了，或者列表变了），刷新一下再点。")
+        return found
+
     def accept(self, sid: str, verdict: Literal["accepted", "rejected"], note: str = "", comments: list | None = None) -> Event:
         """验收：通过只记一笔；退回修改记一笔，再把意见（代码拼的）交给她接着在这个任务里改"""
         session = self.store.get(sid)
@@ -519,6 +560,7 @@ class Runtime:
         if sid in self._operations or self.dispatch.pair_active(sid):
             raise RuntimeError_("这个会话正在合并、放弃分支或压缩，等它结束再删除。")
         self._deleting.add(sid)
+        self.ports.release(sid)
         try:
             agent = self._agents.get(sid)
             if isinstance(agent, ExternalAgent):

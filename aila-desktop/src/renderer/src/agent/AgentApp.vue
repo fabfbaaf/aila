@@ -26,6 +26,7 @@ import BudgetControls from './BudgetControls.vue'
 import ModelPicker from './ModelPicker.vue'
 import CollaborationPanel from './CollaborationPanel.vue'
 import DeliveryCard from './DeliveryCard.vue'
+import PreviewSection from './PreviewSection.vue'
 import type { AgentEvent, PairAction, PairPick } from '../../../shared/agent'
 import type { AcceptanceEvent } from '../../../shared/delivery'
 import { AILA, engineOf, modelName, pickLabel, stillLoading, switchKind, taskPick, validPick, type ModelPick } from './models'
@@ -1472,6 +1473,7 @@ onBeforeUnmount(() => {
           <Icon name="branch" :size="12" :stroke="2" />{{ tr('重做第 {n} 阶段', { n: (plan.current ?? 0) + 1 }) }}
         </button>
       </section>
+      <PreviewSection v-if="current.kind !== 'computer'" :source="source" :sid="current.id" :stamp="t.lastSeq" @error="error = $event" />
       <DeliveryCard
         v-if="current.kind !== 'computer'"
         :source="source"

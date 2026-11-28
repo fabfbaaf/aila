@@ -4,6 +4,8 @@
   POST   /agent/sessions/{id}/merge        在新分支上做时：跑测试、合并回你的代码 {run_tests}
   POST   /agent/sessions/{id}/discard      放弃分支（你的代码保持原样）
   GET    /agent/sessions/{id}/delivery     交付卡：改了哪些文件和 diff、最后一次测试、PR 和 CI、验收结论（?ci=false 不问 CI）
+  GET    /agent/sessions/{id}/previews     做出来的东西：本机网址（在不在跑）、新建改过的网页图片文档、这个任务的端口
+  POST   /agent/sessions/{id}/previews/resolve 点了第几个 {kind: url|file, index}：交回重新查过的地址或路径（桌面端拿去打开）
   POST   /agent/sessions/{id}/acceptance   验收 {verdict: accepted | rejected, note, comments: [{file, line, side, text}]}；退回修改会接着做一轮
   POST   /agent/tasks                      新建会话并马上开始做 {text, cwd 或 project（代码库里的项目 id）, mode}
   GET    /agent/sessions                   会话列表（最近的在前）
@@ -325,6 +327,27 @@ async def delivery(sid: str, ci: bool = True, rt: Runtime = Depends(get_runtime)
         if isinstance(part, dict) and part.get("note"):
             part["note"] = localize(part["note"])
     return card
+
+
+@router.get("/sessions/{sid}/previews")
+async def previews(sid: str, rt: Runtime = Depends(get_runtime)) -> dict:
+    try:
+        return await rt.previews(sid)
+    except RuntimeError_ as err:
+        raise HTTPException(404 if rt.store.get(sid) is None else 409, str(err)) from err
+
+
+class PreviewPick(BaseModel):
+    kind: Literal["url", "file"]
+    index: int = Field(ge=0, le=100)
+
+
+@router.post("/sessions/{sid}/previews/resolve")
+async def resolve_preview(sid: str, req: PreviewPick, rt: Runtime = Depends(get_runtime)) -> dict:
+    try:
+        return await rt.resolve_preview(sid, req.kind, req.index)
+    except RuntimeError_ as err:
+        raise HTTPException(404 if rt.store.get(sid) is None else 409, str(err)) from err
 
 
 @router.post("/sessions/{sid}/acceptance")

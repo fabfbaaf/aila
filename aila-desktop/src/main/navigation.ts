@@ -27,13 +27,15 @@ export function isAppUrl(url: string, devUrl: string | undefined, rendererFile: 
   return target.protocol === 'file:' && decodeURIComponent(target.pathname).toLowerCase() === decodeURIComponent(page.pathname).toLowerCase()
 }
 
-/** 给一个窗口的页面加上限制（在 app 的 web-contents-created 里对每个页面调用） */
-export function lockDown(contents: WebContents, devUrl: string | undefined, rendererFile: string): void {
+/** 给一个窗口的页面加上限制（在 app 的 web-contents-created 里对每个页面调用）。
+ * also：另外放行的地址（预览窗口在自己的范围里跳，见 previewWindow.ts；那种窗口没有 window.aila） */
+export function lockDown(contents: WebContents, devUrl: string | undefined, rendererFile: string, also?: (url: string) => boolean): void {
+  const ok = (url: string): boolean => isAppUrl(url, devUrl, rendererFile) || (also?.(url) ?? false)
   contents.on('will-navigate', (event, url) => {
-    if (!isAppUrl(url, devUrl, rendererFile)) event.preventDefault()
+    if (!ok(url)) event.preventDefault()
   })
   contents.on('will-redirect', (event, url) => {
-    if (!isAppUrl(url, devUrl, rendererFile)) event.preventDefault()
+    if (!ok(url)) event.preventDefault()
   })
   contents.on('will-attach-webview', (event) => event.preventDefault())
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
