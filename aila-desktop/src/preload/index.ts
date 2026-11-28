@@ -92,6 +92,8 @@ const api = {
   getLastModel: (): Promise<LoadedModel | null> => ipcRenderer.invoke('model:get-last'),
   onCursor: (cb: (p: { x: number; y: number }) => void): Unsubscribe => listen('cursor', cb),
   onModelLoaded: (cb: (model: LoadedModel) => void): Unsubscribe => listen('model:loaded', cb),
+  /** 几个编程任务在等你（确认、看计划）：显示在她身上 */
+  onAgentWaiting: (cb: (count: number) => void): Unsubscribe => listen('agent:waiting', cb),
 
   // 对话
   chatStart: (id: number, messages: ChatMessage[]): void => ipcRenderer.send('chat:start', id, messages),

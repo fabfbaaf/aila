@@ -94,5 +94,6 @@ export const EN14: Record<string, string> = {
   "另外 {n} 个文件调用或引用了这些改动，可能受影响": "{n} other files call or import these changes and may be affected",
   "经过的接口": "Endpoints involved",
   "用到它们的测试": "Tests using them",
-  "没算出影响范围。": "Couldn't work out the impact."
+  "没算出影响范围。": "Couldn't work out the impact.",
+  "{n} 个任务等你确认": "{n} tasks waiting for you"
 }
