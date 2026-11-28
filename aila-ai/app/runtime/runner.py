@@ -44,6 +44,7 @@ from .memory import ProjectMemory, project_key, remember_tool
 from ..memory.episodes import coding_context, task_episode
 from ..memory.store import MemoryStore
 from ..tools.search import SearchProvider
+from .hands import Hands
 from .planning import (MAX_CONTINUES, PLAN_PROMPT, REDO_NOTE, RESTART_WHY, cut_off, plan_state, plan_title, plan_tools,
                        restart_text, resumed_after_restart, stage_edits, stage_message)
 from .loop import Agent, AgentConfig, Hooks
@@ -152,6 +153,8 @@ class Runtime:
         self._reviewing: dict[str, Mode] = {}
         # 跨 Agent 派工：本机 Agent 当主 Agent 时给它挂的派工工具（dispatch.py）；bridge_url 是艾拉自己的地址
         self.dispatch = Dispatch(self, bridge_url)
+        # 艾拉的手（浏览器、问你一句）交给本机 Agent，挂在同一个 MCP 服务上（hands.py）
+        self.hands = Hands(self)
         self.taskwork = TaskWork(self)
 
     # ---------- 会话 ----------
@@ -511,6 +514,7 @@ class Runtime:
         self._deleting.add(sid)
         try:
             agent = self._agents.get(sid)
+            await self.hands.close(sid)
             if isinstance(agent, ExternalAgent):
                 await agent.close()  # 关掉它的适配器进程
             elif agent is not None:
@@ -1023,6 +1027,7 @@ class Runtime:
     async def shutdown(self) -> None:
         await self.taskwork.stop()
         await self.dispatch.shutdown()
+        await self.hands.shutdown()
         for task in list(self._tasks.values()):
             task.cancel()
         for task in list(self._tasks.values()):

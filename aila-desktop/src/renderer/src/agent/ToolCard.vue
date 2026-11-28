@@ -106,9 +106,12 @@ const rememberLabel = computed(() =>
       ? t('可以，这个外部工具以后都不用问')
       : props.computer ? t('可以，这条命令在电脑任务里不用再问') : t('可以，这条命令在这个项目里不用再问')
 )
+/** 本机 Agent 用 ask_user 问你的是或不是（hands.py）：卡片上就是它的问题，答「可以 / 不行」 */
+const question = computed(() => props.item.confirm?.kind === 'question')
 const answered = computed(() => {
   const c = props.item.confirm
   if (!c?.result) return ''
+  if (question.value) return c.result === 'approved' ? t('你回答：可以') : c.result === 'timeout' ? t('一直没等到回答') : t('你回答：不行')
   if (c.result === 'approved') return c.remember ? t('你同意了（以后都不用问）') : t('你同意了')
   return c.result === 'timeout' ? t('一直没等到回答') : t('你没同意')
 })
@@ -139,9 +142,9 @@ function lineClass(line: string): string {
 
     <!-- 等你确认 -->
     <div v-if="asking && item.confirm" class="confirm">
-      <div class="q">{{ t('要{action}，可以吗？', { action: item.confirm.action }) }}</div>
+      <div class="q">{{ question ? item.confirm.action : t('要{action}，可以吗？', { action: item.confirm.action }) }}</div>
       <div v-if="item.confirm.reason" class="reason">{{ item.confirm.reason }}</div>
-      <pre class="detail" :class="{ diff: confirmIsDiff }"><span
+      <pre v-if="!question" class="detail" :class="{ diff: confirmIsDiff }"><span
         v-for="(line, i) in confirmLines"
         :key="i"
         :class="confirmIsDiff ? lineClass(line) : ''"
@@ -150,7 +153,7 @@ function lineClass(line: string): string {
       <div class="buttons">
         <button class="yes" @click="emit('answer', true, false)">{{ t('可以') }} <kbd>1</kbd></button>
         <button v-if="item.confirm.canRemember" @click="emit('answer', true, true)">{{ rememberLabel }} <kbd>2</kbd></button>
-        <button class="no" @click="emit('answer', false, false)">{{ t('不要，我来说怎么做') }} <kbd>Esc</kbd></button>
+        <button class="no" @click="emit('answer', false, false)">{{ question ? t('不行') : t('不要，我来说怎么做') }} <kbd>Esc</kbd></button>
       </div>
     </div>
     <div v-else-if="answered" class="answered">{{ answered }}</div>

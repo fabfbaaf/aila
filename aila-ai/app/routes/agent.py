@@ -50,6 +50,7 @@ from ..code.fix import FixError
 from ..deps import get_catalog, get_runtime
 from ..runtime.branch import BranchError
 from ..runtime.collaboration import MAX_COLLABORATORS, CollaborationError
+from ..runtime.hands import is_hands_tool
 from ..runtime.dispatch import SERVER_NAME, DispatchError
 from ..runtime.localagents import ACCOUNT_SLOTS, AgentEngine, LocalAgentError, account_home, detect, install_adapters, login_command
 from ..runtime.permissions import MODE_LABELS
@@ -683,11 +684,14 @@ async def bridge(request: Request, rt: Runtime = Depends(get_runtime)) -> Respon
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": rt.dispatch.tools_for(parent)})
+        return ok({"tools": [*rt.dispatch.tools_for(parent), *rt.hands.specs(parent)]})
     if method == "tools/call":
         name, args = str(params.get("name", "")), params.get("arguments") or {}
         try:
-            text, error = await rt.dispatch.call(parent, name, args if isinstance(args, dict) else {}), False
+            if is_hands_tool(name):  # 艾拉的浏览器、问你一句（runtime/hands.py）
+                text, error = await rt.hands.call(parent, name, args if isinstance(args, dict) else {})
+            else:
+                text, error = await rt.dispatch.call(parent, name, args if isinstance(args, dict) else {}), False
         except (DispatchError, RuntimeError_) as err:
             text, error = str(err), True
         return ok({"content": [{"type": "text", "text": text}], "isError": error})
