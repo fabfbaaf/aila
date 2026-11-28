@@ -37,7 +37,8 @@ def read() -> dict[str, Any]:
     s = deps.settings
     return {
         "llm": {"baseUrl": s.llm_base_url, "model": s.llm_model, "apiKeySet": bool(s.llm_api_key),
-                "coderModel": s.coder_model, "coderFastModel": s.coder_fast_model},
+                "coderModel": s.coder_model, "coderFastModel": s.coder_fast_model,
+                "coderPlanModel": s.coder_plan_model, "coderReviewModel": s.coder_review_model},
         "search": {"provider": s.search_provider if s.search_provider in ("bocha", "tavily", "none") else "bocha",
                    "apiKeySet": bool(s.search_api_key)},
         "computer": {"inventory": s.computer_inventory},
@@ -78,6 +79,9 @@ class SettingsUpdate(BaseModel):
     coderModel: str | None = Field(default=None, max_length=100)
     # 查资料的子 Agent 用的模型；空字符串 = 和编程用的一样
     coderFastModel: str | None = Field(default=None, max_length=100)
+    # 出方案、审查那一轮用的模型；空字符串 = 和编程用的一样
+    coderPlanModel: str | None = Field(default=None, max_length=100)
+    coderReviewModel: str | None = Field(default=None, max_length=100)
     computerInventory: bool | None = Field(default=None, strict=True)
     # 性格：风格、怎么称呼你、口头禅（空字符串 = 不用）
     personaStyle: Literal["gentle", "lively", "calm", "teasing"] | None = None
@@ -146,6 +150,7 @@ class SettingsUpdate(BaseModel):
 ENV_NAMES = {
     "llmBaseUrl": "LLM_BASE_URL", "llmModel": "LLM_MODEL", "llmApiKey": "LLM_API_KEY",
     "coderModel": "AILA_CODER_MODEL", "coderFastModel": "AILA_CODER_FAST_MODEL",
+    "coderPlanModel": "AILA_CODER_PLAN_MODEL", "coderReviewModel": "AILA_CODER_REVIEW_MODEL",
     "computerInventory": "AILA_COMPUTER_INVENTORY",
     "personaStyle": "AILA_PERSONA_STYLE", "personaCall": "AILA_PERSONA_CALL", "personaCatchphrase": "AILA_PERSONA_CATCHPHRASE", "language": "AILA_LANGUAGE", "chatBrain": "AILA_CHAT_BRAIN", "chatBrainModel": "AILA_CHAT_BRAIN_MODEL",
     "searchProvider": "SEARCH_PROVIDER", "searchApiKey": "SEARCH_API_KEY",

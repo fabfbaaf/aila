@@ -149,6 +149,12 @@ def get_coder_model(model: str = "") -> CoderModel:
     return OpenAICompatibleModel(replace(settings, llm_model=name))
 
 
+def get_phase_model(phase: str) -> CoderModel:
+    """规划（出方案）、审查那一轮用的模型；设置里没填就和编程用的一样。实现（平时、按计划做的阶段）用 get_coder_model"""
+    name = {"plan": settings.coder_plan_model, "review": settings.coder_review_model}.get(phase, "")
+    return get_coder_model(name)
+
+
 def get_coder_fast_model() -> CoderModel:
     """查资料的子 Agent 用的模型。不在一轮里来回换模型（前缀缓存按模型算），所以是按角色分：主 Agent 一个、子 Agent 一个"""
     if settings.mock:
@@ -168,6 +174,7 @@ def get_runtime() -> Runtime:
     # 用函数而不是直接传模型：设置里换了密钥或模型以后，新会话用新的
     runtime = Runtime(settings.data_dir, lambda: get_coder_model(), config=config, code_projects=lambda: get_code_projects(),
                       fast_factory=lambda: get_coder_fast_model(), mcp_config=settings.mcp_config,
+                      phase_factory=get_phase_model,
                       computer_inventory=settings.computer_inventory, extensions=get_extensions(),
                       memory_store=lambda: get_memory_store(), language=lambda: settings.language,
                       web_search=search_provider, bridge_url=f"http://{settings.host}:{settings.port}",

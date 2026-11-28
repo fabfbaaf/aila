@@ -46,5 +46,9 @@ export const EN14: Record<string, string> = {
   "（跑过的命令退不回去）": " (commands that ran can't be undone)",
   "你验收过": "You accepted",
   "你退回过": "You sent back",
-  "把这一阶段改过的文件退回到上一阶段做完时，再从头做这一阶段（跑过的命令退不回去）": "Roll back the files this stage changed to where the last stage ended, then start this stage over (commands that ran can't be undone)"
+  "把这一阶段改过的文件退回到上一阶段做完时，再从头做这一阶段（跑过的命令退不回去）": "Roll back the files this stage changed to where the last stage ended, then start this stage over (commands that ran can't be undone)",
+  "出方案用的模型": "Planning model",
+  "审查用的模型": "Review model",
+  "「出方案」那一轮用：想得深一点的推理模型合适；按计划一阶段一阶段做时还用编程的模型": "Used for the planning turn. A deeper reasoning model fits; the stages themselves still use the coding model",
+  "/review 那一轮用：换一家模型来审，更容易看出写代码的那个看漏的地方": "Used for /review. A different model is better at catching what the coding model missed"
 }

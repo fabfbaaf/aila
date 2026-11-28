@@ -103,6 +103,7 @@ class Runtime:
         language: Callable[[], str] = lambda: "zh",
         web_search: Callable[[], SearchProvider | None] | None = None,
         bridge_url: str | None = None,
+        phase_factory: Callable[[str], CoderModel] | None = None,
         knowledge: Callable[[], KnowledgeBase] | None = None,
         reranker: Callable[[], Score | None] = lambda: None,
     ) -> None:
@@ -133,6 +134,9 @@ class Runtime:
         self.video = VideoRuntime(data_dir / "video-runtime")
         self.mcp = McpManager(mcp_config or data_dir / "mcp.json", extensions=self.extensions)
         self.model_factory = model_factory
+        # 分阶段的模型：出方案（plan）、审查（review）那一轮可以换一个；没给就都用 model_factory。
+        # 只在一轮开头换（一轮里不换），换了的那个模型自己的前缀缓存照样命中；日志里每一轮的 user 事件记着用的哪个
+        self.phase_factory = phase_factory
         # 「快模型」：派出去查资料的子 Agent 用（explore 工具），没给就和主模型一样
         self.fast_factory = fast_factory or model_factory
         # 联网搜索用哪家（设置里换了就用新的）；没给就是不能搜（测试里不联网）
@@ -732,7 +736,7 @@ class Runtime:
                 events = self._read_only(sid, agent, events)
             self._tasks[sid] = asyncio.create_task(self._drive(sid, events))
             return
-        agent.model = self.model_factory()  # 设置里换了模型或密钥：从这一轮起用新的
+        agent.model = self._model_for(extra)  # 设置里换了模型或密钥：从这一轮起用新的
         events = agent.turn(text.strip(), extra)
         if coordinating:
             events = self._read_only(sid, agent, events)
@@ -741,6 +745,13 @@ class Runtime:
             events = self._read_only(sid, agent, events, hint)
         events = self._with_mcp(agent, events)
         self._tasks[sid] = asyncio.create_task(self._drive(sid, events))
+
+    def _model_for(self, extra: dict | None) -> CoderModel:
+        """这一轮用哪个模型：出方案用规划的，/review 用审查的，别的（平时、按计划做、退回修改）用编程的"""
+        phase = "plan" if (extra or {}).get("plan_request") else "review" if (extra or {}).get("review") else ""
+        if phase and self.phase_factory is not None:
+            return self.phase_factory(phase)
+        return self.model_factory()
 
     # ---------- 长任务：按计划一阶段一阶段做 ----------
 

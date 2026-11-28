@@ -36,6 +36,9 @@ class Settings:
     coder_model: str = ""
     # 派出去查资料的子 Agent 用的模型（便宜、快的）；空 = 和 coder_model 一样
     coder_fast_model: str = ""
+    # 分阶段的模型：出方案那一轮、/review 那一轮用的；空 = 和 coder_model 一样（实现还用 coder_model）
+    coder_plan_model: str = ""
+    coder_review_model: str = ""
     coder_context: int | None = None  # 只在用户明确配置时覆盖模型窗口
     coder_max_steps: int = 60
     computer_inventory: bool = True
@@ -89,6 +92,8 @@ def load_settings() -> Settings:
         mcp_config=Path(os.getenv("AILA_MCP_CONFIG", str(ROOT / "mcp.json"))),
         coder_model=os.getenv("AILA_CODER_MODEL", "").strip(),
         coder_fast_model=os.getenv("AILA_CODER_FAST_MODEL", "").strip(),
+        coder_plan_model=os.getenv("AILA_CODER_PLAN_MODEL", "").strip(),
+        coder_review_model=os.getenv("AILA_CODER_REVIEW_MODEL", "").strip(),
         coder_context=int(coder_context) if coder_context is not None else None,
         coder_max_steps=int(os.getenv("AILA_CODER_MAX_STEPS", "60")),
         computer_inventory=os.getenv("AILA_COMPUTER_INVENTORY", "on").strip().lower() not in ("off", "0", "false"),
