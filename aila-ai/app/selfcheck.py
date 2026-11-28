@@ -28,6 +28,8 @@ def _knowledge() -> None:
     import io
 
     from docx import Document
+    from openpyxl import Workbook
+    from pptx import Presentation
 
     from .knowledge.parse import parse
 
@@ -37,6 +39,21 @@ def _knowledge() -> None:
     doc.save(buf)
     if not parse("a.docx", buf.getvalue()):
         raise RuntimeError("Word 没解析出内容")
+    buf = io.BytesIO()
+    book = Workbook()
+    book.active.append(["项目", "数目"])
+    book.active.append(["样例订单", 123])
+    book.save(buf)
+    if "样例订单" not in parse("a.xlsx", buf.getvalue())[0].text:
+        raise RuntimeError("Excel 没解析出表格")
+    buf = io.BytesIO()
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[0])
+    slide.shapes.title.text = "样例标题"
+    deck.save(buf)
+    page = parse("a.pptx", buf.getvalue())[0]
+    if page.page != 1 or "样例标题" not in page.text:
+        raise RuntimeError("PowerPoint 没解析出第一页")
     html = "<html><body><article><h1>标题</h1>" + "<p>这是一段正文，用来测试网页正文提取。</p>" * 20 + "</article></body></html>"
     if not parse("a.html", html.encode()):
         raise RuntimeError("网页没解析出内容")

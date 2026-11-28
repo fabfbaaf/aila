@@ -42,6 +42,8 @@ COLLECT_ALL = [
     "justext",
     "htmldate",
     "courlan",
+    # 自检会生成一份演示文稿，python-pptx 需要包内的默认模板。
+    "pptx",
     # 她的浏览器：只要驱动（driver/ 里的 node 和 package），不打包浏览器，用本机的 Edge / Chrome
     "playwright",
 ]

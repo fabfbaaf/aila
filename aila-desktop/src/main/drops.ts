@@ -5,7 +5,7 @@
 
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'fs'
 import { basename, dirname, join, relative } from 'path'
-import { classify, MAX_FILE_BYTES, type DropInfo } from '../shared/drop'
+import { classify, isOfficeName, MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, type DropInfo } from '../shared/drop'
 
 /** 拖进来以后多久内可以读 */
 const ALLOW_MS = 10 * 60 * 1000
@@ -24,7 +24,7 @@ export function gitRoot(path: string): string | null {
 }
 
 export class Drops {
-  private allowed = new Map<string, number>()
+  private allowed = new Map<string, { until: number; kind: 'text' | 'office' }>()
 
   constructor(private now: () => number = Date.now) {}
 
@@ -45,10 +45,10 @@ export class Drops {
     } catch {
       return { path, name, kind: 'missing', size: 0 }
     }
-    const head = this.head(path)
+    const head = isOfficeName(name) ? new Uint8Array() : this.head(path)
     const kind = classify(name, size, head)
     const root = gitRoot(dirname(path))
-    if (kind === 'text') this.allowed.set(path, this.now() + ALLOW_MS)
+    if (kind === 'text' || kind === 'office') this.allowed.set(path, { until: this.now() + ALLOW_MS, kind })
     return { path, name, kind, size, ...(root ? { project: root, rel: relative(root, path).replace(/\\/g, '/') } : {}) }
   }
 
@@ -63,24 +63,36 @@ export class Drops {
     }
   }
 
-  /** 读刚拖进来的文本文件；没拖过、过期了、变大了的返回 null */
-  read(path: string): string | null {
-    const until = this.allowed.get(path)
-    if (until === undefined || until < this.now()) {
+  private readAllowed(path: string, kind: 'text' | 'office', limit: number): Buffer | null {
+    const allowed = this.allowed.get(path)
+    if (!allowed || allowed.until < this.now()) {
       this.allowed.delete(path)
       return null
     }
+    if (allowed.kind !== kind) return null
     try {
-      if (statSync(path).size > MAX_FILE_BYTES) return null
+      const stat = statSync(path)
+      if (!stat.isFile() || stat.size > limit) return null
       const data = readFileSync(path)
-      // 先当 UTF-8；解不开（中文 Windows 上的老文件）再试 GBK
-      try {
-        return new TextDecoder('utf-8', { fatal: true }).decode(data).replace(/^﻿/, '')
-      } catch {
-        return new TextDecoder('gbk').decode(data)
-      }
+      return data.byteLength <= limit ? data : null
     } catch {
       return null
     }
+  }
+
+  /** 读刚拖进来的文本文件；没拖过、过期了、变大了的返回 null */
+  read(path: string): string | null {
+    const data = this.readAllowed(path, 'text', MAX_FILE_BYTES)
+    if (!data) return null
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(data).replace(/^﻿/, '')
+    } catch {
+      return new TextDecoder('gbk').decode(data)
+    }
+  }
+
+  /** 只把刚拖进来的 Office 文件交给本机转换器。 */
+  readOffice(path: string): Buffer | null {
+    return this.readAllowed(path, 'office', MAX_DOCUMENT_BYTES)
   }
 }

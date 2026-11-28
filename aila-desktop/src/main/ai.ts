@@ -20,6 +20,7 @@ import type {
 import type { ChunkSource, CodeGraph, LocatedError, OutlineItem } from '../shared/workbench'
 import type { AreaView, ChainView, Diagnosis, EndpointInfo, ExplainDepth, ExplainTarget, Explanation, FileDetail, FunctionDetail } from '../shared/understand'
 import type { DocumentSource, ProjectAnswer, ProjectDocuments, ProjectEvidenceQuery } from '../shared/evidence'
+import { MAX_DOCUMENT_BYTES } from '../shared/drop'
 import { tm } from './lang'
 
 // ---------- 代码星图 ----------
@@ -204,8 +205,6 @@ export function testLlm(aiUrl: string): Promise<AiResult<{ ok: boolean; message:
   )
 }
 
-const MAX_UPLOAD = 20 * 1024 * 1024
-
 export async function json<T>(res: Response): Promise<T> {
   const data = (await res.json().catch(() => ({}))) as T & { detail?: unknown }
   if (!res.ok) throw new Error(describeDetail(data.detail) ?? `AI 服务返回 ${res.status}`)
@@ -237,20 +236,35 @@ export async function listKnowledge(aiUrl: string): Promise<KnowledgeDoc[]> {
   return json(await fetch(`${aiUrl}/knowledge`, { signal: AbortSignal.timeout(5000) }))
 }
 
+async function sendDocument<T>(
+  aiUrl: string, name: string, body: Buffer | ArrayBuffer, preview = false
+): Promise<T> {
+  if (body.byteLength > MAX_DOCUMENT_BYTES) throw new Error(tm('文件太大了（最多 20MB）'))
+  const path = preview ? '/knowledge/preview' : '/knowledge'
+  return json<T>(await fetch(`${aiUrl}${path}?name=${encodeURIComponent(name)}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: body instanceof ArrayBuffer ? body : Uint8Array.from(body),
+    signal: AbortSignal.timeout(preview ? 30_000 : 5 * 60_000)
+  }))
+}
+
+export function addKnowledgeFile(aiUrl: string, name: string, data: ArrayBuffer): Promise<AiResult<KnowledgeDoc>> {
+  return attempt(() => sendDocument<KnowledgeDoc>(aiUrl, name, data))
+}
+
+export function previewOffice(aiUrl: string, name: string, data: Buffer): Promise<AiResult<{ text: string }>> {
+  return attempt(() => sendDocument<{ text: string }>(aiUrl, name, data, true))
+}
+
 /** 逐个上传文件；一个失败不影响别的，失败原因收集起来给用户看 */
 export async function addKnowledge(aiUrl: string, paths: string[]): Promise<KnowledgeAddResult> {
   const result: KnowledgeAddResult = { added: [], errors: [] }
   for (const path of paths) {
     const name = basename(path)
     try {
-      if ((await stat(path)).size > MAX_UPLOAD) throw new Error('文件太大了（最多 20MB）')
-      const res = await fetch(`${aiUrl}/knowledge?name=${encodeURIComponent(name)}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/octet-stream' },
-        body: await readFile(path),
-        signal: AbortSignal.timeout(5 * 60_000) // 大文件算向量要一会儿
-      })
-      result.added.push(await json<KnowledgeDoc>(res))
+      if ((await stat(path)).size > MAX_DOCUMENT_BYTES) throw new Error(tm('文件太大了（最多 20MB）'))
+      result.added.push(await sendDocument<KnowledgeDoc>(aiUrl, name, await readFile(path)))
     } catch (err) {
       const reason = err instanceof TypeError ? tm('连不上 AI 服务') : err instanceof Error ? err.message : String(err)
       result.errors.push(`${name}：${reason}`)

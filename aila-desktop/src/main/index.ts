@@ -19,6 +19,7 @@ import {
 import {
   addCodeProject,
   addKnowledge,
+  addKnowledgeFile,
   codeChunk,
   codeDocuments,
   codeEvidence,
@@ -46,6 +47,7 @@ import {
   listCodeProjects,
   listKnowledge,
   searchKnowledge,
+  previewOffice,
   listSkills,
   putAiSettings,
   testLlm,
@@ -68,7 +70,7 @@ import {
   pairAndroid,
   connectAndroid
 } from './ai'
-import { dirname, join } from 'path'
+import { basename, dirname, join } from 'path'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import WebSocket from 'ws'
 import { AI_SERVICE_URL, answerConfirm, cleanLive, streamChat, type ChatMessage, type LiveReply } from '../shared/chat'
@@ -84,6 +86,7 @@ import { discoveries } from './discoveries'
 import type { ProjectEvidenceQuery } from '../shared/evidence'
 import { cleanDiscoveryRule, DISCOVERY_SOURCES, isDiscoveryId, isDiscoverySource } from '../shared/discoveries'
 import { Drops } from './drops'
+import { DOCUMENT_EXTENSIONS } from '../shared/drop'
 import type { DesktopPrefs } from '../shared/desktop'
 import { AgentRelay } from './agent'
 import { openLoginWindow } from './login'
@@ -1133,13 +1136,19 @@ function registerIpc(): void {
     if (!parent) return null
     const picked = await dialog.showOpenDialog(parent, {
       title: tm('添加资料（只保存在这台电脑上）'),
-      filters: [{ name: tm('文档'), extensions: ['txt', 'md', 'markdown', 'pdf', 'docx', 'html', 'htm'] }],
+      filters: [{ name: tm('文档'), extensions: DOCUMENT_EXTENSIONS }],
       properties: ['openFile', 'multiSelections']
     })
     if (picked.canceled || picked.filePaths.length === 0) return null
     e.sender.send('knowledge:busy', picked.filePaths.length)
     const result = await addKnowledge(AI_URL, picked.filePaths)
     if (result.added.length) characterEvent({ kind: 'knowledge-added', names: result.added.map((d) => d.name) })
+    return result
+  })
+  ipcMain.handle('knowledge:drop', async (e, name: unknown, data: unknown) => {
+    if (!fromMainWindow(e) || typeof name !== 'string' || !name || !(data instanceof ArrayBuffer)) return MAIN_ONLY
+    const result = await addKnowledgeFile(AI_URL, basename(name), data)
+    if (result.ok && result.data) characterEvent({ kind: 'knowledge-added', names: [result.data.name] })
     return result
   })
 
@@ -1691,6 +1700,11 @@ function registerIpc(): void {
     return drops.inspect(paths.filter((p): p is string => typeof p === 'string' && p.length > 0 && p.length <= 1000))
   })
   ipcMain.handle('drop:read', (e, path: unknown) => (fromCharacter(e) && typeof path === 'string' ? drops.read(path) : null))
+  ipcMain.handle('drop:read-office', (e, path: unknown) => {
+    if (!fromCharacter(e) || typeof path !== 'string') return null
+    const data = drops.readOffice(path)
+    return data ? previewOffice(AI_URL, basename(path), data) : null
+  })
   ipcMain.handle('clipboard:text', (e) => (fromCharacter(e) ? clipboard.readText().slice(0, 20000) : ''))
   // 角色页面加载完模型来报到：要出场的话返回 true，她等落地（character:entrance land）再打招呼
   ipcMain.handle('character:ready', (e) => (fromCharacter(e) ? entranceReady() : false))

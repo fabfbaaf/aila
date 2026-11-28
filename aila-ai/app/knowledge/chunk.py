@@ -33,9 +33,10 @@ _BREAKS = re.compile(r"(?<=[。！？!?；;\n])")
 def chunk(sections: list[Section]) -> list[Chunk]:
     chunks: list[Chunk] = []
     for s in sections:
+        start = len(chunks)
         text = re.sub(r"[ \t]+", " ", re.sub(r"\n{3,}", "\n\n", s.text)).strip()
         for piece in _split(text):
-            if len(piece) >= MIN_CHUNK or not chunks:
+            if len(piece) >= MIN_CHUNK or not chunks or (s.keep_source and len(chunks) == start):
                 chunks.append(Chunk(piece, s.heading, s.page))
             else:
                 chunks[-1].text += "\n" + piece  # 太短的尾巴并到上一块

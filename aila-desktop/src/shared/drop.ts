@@ -2,12 +2,12 @@
  * 拖给她的文件、剪贴板里的文字：哪些能看、怎么交给她。纯逻辑，主进程和角色窗口共用，有测试。
  *
  * - 看起来存着密钥的文件（.env、私钥……）不看：和编程 Agent 的规则一样（aila-ai runtime/workspace.py 的 SECRET_NAME）
- * - 图片、压缩包这类二进制、太大的文件不看（DeepSeek 不能看图）
+ * - Excel 和 PowerPoint 先在本机转成文字，普通图片和二进制文件不看
  * - 内容会发给大模型，所以发之前把常见的密钥写法打码（和看屏幕的规则一样：aila-ai screen/detect.py 的 SECRETS）
  * - 对话的一句话最多 8000 字（AI 服务的限制），文件内容只放前 MAX_CONTENT 字
  */
 
-export type DropKind = 'text' | 'binary' | 'too-big' | 'secret' | 'dir' | 'missing'
+export type DropKind = 'text' | 'office' | 'binary' | 'too-big' | 'secret' | 'dir' | 'missing'
 
 export interface DropInfo {
   path: string
@@ -22,6 +22,8 @@ export interface DropInfo {
 
 /** 最多看多大的文件 */
 export const MAX_FILE_BYTES = 200 * 1024
+export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
+export const DOCUMENT_EXTENSIONS = ['txt', 'md', 'markdown', 'pdf', 'docx', 'html', 'htm', 'xlsx', 'pptx']
 /** 发给她的文件内容、剪贴板内容最多多少字 */
 export const MAX_CONTENT = 6000
 
@@ -31,6 +33,8 @@ const SAFE_ENV_EXAMPLES = /^\.env\.(example|sample|template)$/i
 export function isSecretName(name: string): boolean {
   return SECRET_NAME.test(name) && !SAFE_ENV_EXAMPLES.test(name)
 }
+
+export const isOfficeName = (name: string): boolean => /\.(xlsx|pptx)$/i.test(name)
 
 /** 文件开头有 NUL 字节、或者不可见字符太多：当二进制 */
 export function looksBinary(head: Uint8Array): boolean {
@@ -45,6 +49,7 @@ export function looksBinary(head: Uint8Array): boolean {
 
 export function classify(name: string, size: number, head: Uint8Array): DropKind {
   if (isSecretName(name)) return 'secret'
+  if (isOfficeName(name)) return size > MAX_DOCUMENT_BYTES ? 'too-big' : 'office'
   if (size > MAX_FILE_BYTES) return 'too-big'
   if (looksBinary(head)) return 'binary'
   return 'text'

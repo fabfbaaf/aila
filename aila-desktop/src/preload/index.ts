@@ -143,6 +143,8 @@ const api = {
   knowledgeList: (): Promise<KnowledgeDoc[]> => ipcRenderer.invoke('knowledge:list'),
   /** 弹出选择文件的对话框并上传；取消时返回 null */
   knowledgeAdd: (): Promise<KnowledgeAddResult | null> => ipcRenderer.invoke('knowledge:add'),
+  knowledgeDrop: (name: string, data: ArrayBuffer): Promise<AiResult<KnowledgeDoc>> =>
+    ipcRenderer.invoke('knowledge:drop', name, data),
   knowledgeDelete: (id: string): Promise<void> => ipcRenderer.invoke('knowledge:delete', id),
   /** 选好文件、开始上传了（大文件要等一会儿） */
   // 代码星图
@@ -361,6 +363,8 @@ const api = {
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
   dropInspect: (paths: string[]): Promise<DropInfo[]> => ipcRenderer.invoke('drop:inspect', paths),
   dropRead: (path: string): Promise<string | null> => ipcRenderer.invoke('drop:read', path),
+  dropReadOffice: (path: string): Promise<AiResult<{ text: string }> | null> =>
+    ipcRenderer.invoke('drop:read-office', path),
   clipboardText: (): Promise<string> => ipcRenderer.invoke('clipboard:text'),
   /** 右键菜单「看看剪贴板里的报错」 */
   onClipboardAsk: (cb: () => void): Unsubscribe => listen('clipboard:ask', cb),

@@ -63,6 +63,8 @@ EN3: dict[str, str] = {
     "看屏幕现在只支持 Windows": "Watching the screen only works on Windows for now",
     "缺少截图组件（pip install mss）": "The screenshot component is missing (pip install mss)",
     "Word 没解析出内容": "No content could be parsed from the Word file",
+    "Excel 没解析出表格": "No table could be parsed from the Excel file",
+    "PowerPoint 没解析出第一页": "The first PowerPoint slide could not be parsed",
     "网页没解析出内容": "No content could be parsed from the web page",
     "没有 Playwright 驱动：{0}": "No Playwright driver: {0}",
     "{0} 没解析出函数": "No functions could be parsed from {0}",

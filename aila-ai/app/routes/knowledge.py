@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from ..deps import get_knowledge
 from ..knowledge import DocumentError, KnowledgeBase
-from ..knowledge.parse import MAX_BYTES
+from ..knowledge.parse import MAX_BYTES, office_preview
 
 router = APIRouter(prefix="/knowledge")
 
@@ -20,19 +20,36 @@ def documents(kb: KnowledgeBase = Depends(get_knowledge)) -> list[dict[str, Any]
     return [asdict(d) for d in kb.documents()]
 
 
+async def _document_bytes(request: Request) -> bytes:
+    data = bytearray()
+    async for part in request.stream():
+        if len(data) + len(part) > MAX_BYTES:
+            raise HTTPException(status_code=413, detail="文件太大了（最多 20MB）")
+        data.extend(part)
+    if not data:
+        raise HTTPException(status_code=400, detail="文件是空的")
+    return bytes(data)
+
+
 @router.post("")
 async def upload(request: Request, name: str, kb: KnowledgeBase = Depends(get_knowledge)) -> dict[str, Any]:
     """请求体就是文件内容，文件名放在 ?name= 里（不用 multipart，少一个依赖）。解析和算向量可能要几秒到几十秒"""
-    data = await request.body()
-    if not data:
-        raise HTTPException(status_code=400, detail="文件是空的")
-    if len(data) > MAX_BYTES:
-        raise HTTPException(status_code=413, detail="文件太大了（最多 20MB）")
+    data = await _document_bytes(request)
     try:
         doc = await asyncio.to_thread(kb.add, unquote(name), data)
     except DocumentError as err:
         raise HTTPException(status_code=422, detail=str(err)) from err
     return asdict(doc)
+
+
+@router.post("/preview")
+async def preview(request: Request, name: str) -> dict[str, str]:
+    """对话临时读 Office 附件，返回文字，不写入资料库。"""
+    data = await _document_bytes(request)
+    try:
+        return {"text": await asyncio.to_thread(office_preview, unquote(name), data)}
+    except DocumentError as err:
+        raise HTTPException(status_code=422, detail=str(err)) from err
 
 
 @router.delete("/{doc_id}", status_code=204)

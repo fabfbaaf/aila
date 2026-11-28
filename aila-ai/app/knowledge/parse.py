@@ -4,11 +4,15 @@ import io
 import re
 from dataclasses import dataclass
 from pathlib import PurePath
+from zipfile import ZipFile
 
 MAX_BYTES = 20 * 1024 * 1024
 MAX_CHARS = 2_000_000
 
-SUPPORTED = (".txt", ".md", ".markdown", ".pdf", ".docx", ".html", ".htm")
+OFFICE = (".xlsx", ".pptx")
+SUPPORTED = (".txt", ".md", ".markdown", ".pdf", ".docx", ".html", ".htm", *OFFICE)
+MAX_OFFICE_EXPANDED = 200 * 1024 * 1024
+MAX_PREVIEW_CHARS = 8000
 
 
 class DocumentError(Exception):
@@ -20,6 +24,7 @@ class Section:
     text: str
     heading: str = ""  # 「第三章 > 3.2 登录」
     page: int | None = None
+    keep_source: bool = False  # Office 的短页、短工作表也有自己的出处
 
 
 def parse(name: str, data: bytes) -> list[Section]:
@@ -34,6 +39,8 @@ def parse(name: str, data: bytes) -> list[Section]:
         sections = _docx(data)
     elif ext in (".html", ".htm"):
         sections = _html(data)
+    elif ext in OFFICE:
+        sections = _office(ext, data)
     else:
         sections = _markdown(_decode(data))
     sections = [s for s in sections if s.text.strip()]
@@ -43,6 +50,17 @@ def parse(name: str, data: bytes) -> list[Section]:
     if total > MAX_CHARS:
         raise DocumentError("文件里的字太多了（最多 200 万字）")
     return sections
+
+
+def office_preview(name: str, data: bytes) -> str:
+    """给对话用同一份转换结果，附上来源标题，最多返回一段可放进对话的文本。"""
+    if PurePath(name).suffix.lower() not in OFFICE:
+        raise DocumentError("对话预览只支持 .xlsx 和 .pptx")
+    parts = []
+    for section in parse(name, data):
+        label = f"第 {section.page} 页" if section.page is not None else section.heading
+        parts.append(f"## {label}\n\n{section.text}" if label else section.text)
+    return "\n\n".join(parts)[:MAX_PREVIEW_CHARS]
 
 
 def _decode(data: bytes) -> str:
@@ -131,3 +149,36 @@ def _html(data: bytes) -> list[Section]:
 
     text = trafilatura.extract(trafilatura.load_html(data), output_format="markdown", include_tables=True) or ""
     return _markdown(text)
+
+
+_SHEET = re.compile(r"(?m)^##[ \t]+(.+)$")
+_SLIDE = re.compile(r"(?m)^<!-- Slide number: (\d+) -->[ \t]*$")
+
+
+def _office(ext: str, data: bytes) -> list[Section]:
+    from markitdown import StreamInfo
+    from markitdown.converters import PptxConverter, XlsxConverter
+
+    stream = io.BytesIO(data)
+    try:
+        # OOXML 文件是压缩包，先检查格式和解压大小，再交给指定格式的本机转换器。
+        with ZipFile(stream) as archive:
+            if sum(item.file_size for item in archive.infolist()) > MAX_OFFICE_EXPANDED:
+                raise DocumentError("Office 文件解压后太大了（最多 200MB）")
+            entry = "xl/workbook.xml" if ext == ".xlsx" else "ppt/presentation.xml"
+            archive.getinfo("[Content_Types].xml")
+            archive.getinfo(entry)
+        stream.seek(0)
+        converter = XlsxConverter() if ext == ".xlsx" else PptxConverter()
+        text = converter.convert(stream, StreamInfo(extension=ext)).markdown.strip()
+    except DocumentError:
+        raise
+    except Exception as err:
+        raise DocumentError("Excel 或 PowerPoint 文件读不了，检查文件有没有损坏") from err
+    if ext == ".xlsx":
+        parts = _SHEET.split(text)
+        return [Section(body.strip(), heading=name.strip(), keep_source=True)
+                for name, body in zip(parts[1::2], parts[2::2])]
+    parts = _SLIDE.split(text)
+    return [Section(body.strip(), page=int(page), keep_source=True)
+            for page, body in zip(parts[1::2], parts[2::2])]

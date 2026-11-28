@@ -98,7 +98,7 @@ const bubbleAsk = computed<BubbleAsk | null>(() => {
       tag: d.kind === 'dir' ? t('文件夹') : t('文件'),
       detail: d.rel ?? d.name,
       buttons: [
-        ...(d.kind === 'text' ? [{ label: t('讲讲它'), value: 'chat', primary: true }] : []),
+        ...(d.kind === 'text' || d.kind === 'office' ? [{ label: t('讲讲它'), value: 'chat', primary: true }] : []),
         ...(d.project ? [{ label: t('交给任务页'), value: 'task', primary: d.kind === 'dir' }] : []),
         { label: t('算了'), value: 'no' }
       ]
@@ -439,7 +439,17 @@ async function answerDrop(value: string): Promise<void> {
   dropAsk.value = null
   if (!d || !bridge) return
   if (value === 'chat') {
-    const content = await bridge.dropRead(d.path)
+    let content: string | null
+    if (d.kind === 'office') {
+      const result = await bridge.dropReadOffice(d.path)
+      if (result && !result.ok) {
+        conversation.announce(result.error ?? lines.dropMissing)
+        return
+      }
+      content = result?.data?.text ?? null
+    } else {
+      content = await bridge.dropRead(d.path)
+    }
     if (content === null) {
       behavior.say(lines.dropMissing, 2500)
       return

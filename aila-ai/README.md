@@ -242,7 +242,7 @@ data: {"type": "done"}
 
 上传的文档切块后存进本机 SQLite（`aila-ai/data/`），她通过 `search_knowledge` 工具自己决定什么时候去翻，回答时说明出处（「《需求文档》第 3 页」）。
 
-- **解析**：txt、md、pdf、docx、html；中文编码自动识别（UTF-8、GBK）；PDF 记页码，Markdown 和 Word 记标题路径。
+- **解析**：txt、md、pdf、docx、html、xlsx、pptx；中文编码自动识别（UTF-8、GBK）。PDF 和 PowerPoint 记页码，Excel 记工作表名，Markdown 和 Word 记标题路径。Excel 和 PowerPoint 可通过 `POST /knowledge/preview` 临时转换供对话读取。
 - **切块**：500 字左右，在句号处断开，相邻两块重叠 80 字；标题也参与索引（问「语音唤醒」能找到标题下的正文）。
 - **两路检索**：向量检索懂意思（「怎么叫她起来」找到「对着麦克风说你好艾拉」，一个字都不重合），关键词检索对错误码、专有名词准（SQLite FTS5 + trigram 分词，中文不用分词也能按子串匹配，查询拆成三字片段）。两路各取前 20，用 RRF 按名次合并，不比较两边的分数。两路都没把握时返回空，让她直接说没找到。
 - 同一个文件重复上传不会重复入库（按内容哈希）。

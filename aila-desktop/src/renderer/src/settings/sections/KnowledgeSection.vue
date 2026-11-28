@@ -2,6 +2,7 @@
 import { t, dateText, lang } from '../../i18n'
 import { onActivated, onMounted, ref } from 'vue'
 import type { KnowledgeDoc } from '../../../../shared/cloud'
+import { MAX_DOCUMENT_BYTES } from '../../../../shared/drop'
 import { bridge } from '../../platform/bridge'
 import { store } from '../store'
 import type { DocumentSource } from '../../../../shared/evidence'
@@ -51,6 +52,31 @@ async function add(): Promise<void> {
   await load()
 }
 
+async function addDropped(event: DragEvent): Promise<void> {
+  const files = Array.from(event.dataTransfer?.files ?? [])
+  if (!files.length || adding.value) return
+  errors.value = []
+  adding.value = true
+  try {
+    for (const file of files) {
+      if (file.size > MAX_DOCUMENT_BYTES) {
+        errors.value.push(`${file.name}：${t('文件太大了（最多 20MB）')}`)
+        continue
+      }
+      try {
+        const result = await api.knowledgeDrop(file.name, await file.arrayBuffer())
+        if (!result.ok) errors.value.push(`${file.name}：${result.error ?? t('连不上 AI 服务')}`)
+      } catch {
+        errors.value.push(`${file.name}：${t('读取文件或导入资料失败')}`)
+      }
+    }
+    await load()
+  } finally {
+    adding.value = false
+    store.knowledgeBusy = ''
+  }
+}
+
 async function remove(id: string): Promise<void> {
   await api.knowledgeDelete(id)
   await load()
@@ -88,7 +114,7 @@ onActivated(loadVisible)
     <button class="link" @click="load">{{ t('重试') }}</button>
   </div>
 
-  <div v-else class="card">
+  <div v-else class="card" @dragover.prevent @drop.prevent="addDropped">
     <table v-if="docs.length" class="list">
       <tr v-for="d in docs" :key="d.id">
         <td class="name">{{ d.name }}</td>
@@ -97,12 +123,12 @@ onActivated(loadVisible)
         <td class="del"><button class="x" :title="t('从资料库删掉')" @click="remove(d.id)">×</button></td>
       </tr>
     </table>
-    <p v-else class="empty">{{ t('还没有资料。支持 txt、md、pdf、docx、html，单个文件最大 20MB。') }}</p>
+    <p v-else class="empty">{{ t('拖文件到这里，或点「添加资料」。支持 txt、md、pdf、docx、html、xlsx、pptx，单个文件最大 20MB。') }}</p>
 
     <p v-for="e in errors" :key="e" class="msg error">{{ e }}</p>
     <div class="actions">
       <button class="btn primary" :disabled="adding" @click="add">
-        {{ adding ? store.knowledgeBusy || t('选择文件……') : t('添加资料…') }}
+        {{ adding ? store.knowledgeBusy || t('正在添加资料…') : t('添加资料…') }}
       </button>
       <span class="hint">{{ t('扫描版 PDF（图片）要先做文字识别才能读。') }}</span>
     </div>

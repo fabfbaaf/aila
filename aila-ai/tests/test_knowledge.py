@@ -2,6 +2,7 @@
 
 import io
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -92,6 +93,76 @@ def test_pdf_pages() -> None:
     sections = parse("report.pdf", minimal_pdf(["Hello Aila page one", "Error code E1024 on page two"]))
     assert [s.page for s in sections] == [1, 2]
     assert "E1024" in sections[1].text
+
+
+def workbook() -> bytes:
+    from openpyxl import Workbook
+
+    book = Workbook()
+    for sheet, place, revenue in ((book.active, "华北工作表", 2026),
+                                  (book.create_sheet(), "华南工作表", 3026)):
+        sheet.title = place
+        sheet.append(["地区", "销售额"])
+        sheet.append([place, revenue])
+    buf = io.BytesIO()
+    book.save(buf)
+    return buf.getvalue()
+
+
+def presentation() -> bytes:
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    deck = Presentation()
+    for title in ("客户风险", "交付风险"):
+        slide = deck.slides.add_slide(deck.slide_layouts[6])
+        slide.shapes.add_textbox(Inches(1), Inches(1), Inches(4), Inches(1)).text = title
+    deck.slides[1].notes_slide.notes_text_frame.text = "复盘延期原因"
+    buf = io.BytesIO()
+    deck.save(buf)
+    return buf.getvalue()
+
+
+def test_office_keeps_sheet_and_slide_sources() -> None:
+    sheets = parse("报表.XLSX", workbook())
+    assert [s.heading for s in sheets] == ["华北工作表", "华南工作表"]
+    assert "| 华北工作表 | 2026 |" in sheets[0].text
+    kb = KnowledgeBase(":memory:", lambda: None)
+    kb.add("周报.pptx", presentation())
+    hit = kb.search("交付风险")[0]
+    assert hit.source == "《周报.pptx》 · 第 2 页"
+    assert "复盘延期原因" in hit.text
+    assert "交付风险" not in kb.search("客户风险")[0].text
+    kb.add("收入.xlsx", workbook())
+    hit = kb.search("华南工作表")[0]
+    assert "华南工作表" in hit.source and "3026" in hit.text
+
+
+def test_office_preview_does_not_import_and_bad_archives_are_rejected() -> None:
+    kb = KnowledgeBase(":memory:", lambda: None)
+    app.dependency_overrides[get_knowledge] = lambda: kb
+    try:
+        client = TestClient(app)
+        res = client.post("/knowledge/preview", params={"name": "周报.pptx"}, content=presentation())
+        assert res.status_code == 200
+        assert "第 2 页" in res.json()["text"] and "复盘延期原因" in res.json()["text"]
+        assert client.get("/knowledge").json() == []
+        added = client.post("/knowledge", params={"name": "收入.xlsx"}, content=workbook())
+        assert added.status_code == 200 and len(client.get("/knowledge").json()) == 1
+        assert client.post("/knowledge", params={"name": "误改后缀.xlsx"}, content=presentation()).status_code == 422
+        assert client.post("/knowledge/preview", params={"name": "损坏.pptx"}, content=b"broken").status_code == 422
+    finally:
+        app.dependency_overrides.pop(get_knowledge, None)
+
+
+def test_office_expansion_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.knowledge.parse.MAX_OFFICE_EXPANDED", 1024)
+    buf = io.BytesIO()
+    with ZipFile(buf, "w") as archive:
+        archive.writestr("[Content_Types].xml", "")
+        archive.writestr("xl/workbook.xml", "x" * 2048)
+    with pytest.raises(DocumentError, match="解压后太大"):
+        parse("报表.xlsx", buf.getvalue())
 
 
 @pytest.mark.parametrize(
