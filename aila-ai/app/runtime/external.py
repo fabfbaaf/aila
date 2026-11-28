@@ -699,12 +699,14 @@ def _is_mcp(title: str) -> bool:
 
 
 def _own_tool(title: str) -> bool:
-    """是不是艾拉给它的派工工具：Codex 叫它「mcp.aila.delegate」，Claude Code 叫「mcp__aila__delegate」"""
+    """是不是艾拉给它的工具（派工、浏览器、问你一句）：Codex 叫它「mcp.aila.delegate」，Claude Code 叫「mcp__aila__delegate」。
+    这些在艾拉那边按艾拉的规则问过了（dispatch.py、hands.py），它这边不再问一遍"""
     from .dispatch import SERVER_NAME, TOOLS
+    from .hands import Hands
 
     name = title.strip()
     for prefix in (f"mcp.{SERVER_NAME}.", f"mcp__{SERVER_NAME}__"):
-        if name.startswith(prefix) and name[len(prefix):] in {t["name"] for t in TOOLS}:
+        if name.startswith(prefix) and name[len(prefix):] in {t["name"] for t in TOOLS} | Hands.names():
             return True
     return False
 

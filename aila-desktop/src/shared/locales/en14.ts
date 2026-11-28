@@ -76,5 +76,8 @@ export const EN14: Record<string, string> = {
   "用量": "Usage",
   "{name} 报的：上下文 {context}": "Reported by {name}: context {context}",
   "这个会话一共花了 {cost}": "This session has cost {cost} so far",
-  "它的": "Its own"
+  "它的": "Its own",
+  "你回答：可以": "You answered yes",
+  "你回答：不行": "You answered no",
+  "不行": "No"
 }

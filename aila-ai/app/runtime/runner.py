@@ -47,6 +47,7 @@ from ..memory.store import MemoryStore
 from ..tools.search import SearchProvider
 from . import preview as previewmod
 from .conflicts import ConflictWatch
+from .hands import Hands
 from .planning import (MAX_CONTINUES, PLAN_PROMPT, REDO_NOTE, RESTART_WHY, cut_off, plan_state, plan_title, plan_tools,
                        restart_text, resumed_after_restart, stage_edits, stage_message)
 from .loop import Agent, AgentConfig, Hooks
@@ -162,6 +163,8 @@ class Runtime:
         self.watchers.append(
             lambda _sid, e: self.conflicts.invalidate() if e.get("type") in ("turn_end", "merge", "branch_closed") else None
         )
+        # 艾拉的手（浏览器、问你一句）交给本机 Agent，挂在同一个 MCP 服务上（hands.py）
+        self.hands = Hands(self)
         self.taskwork = TaskWork(self)
 
     # ---------- 会话 ----------
@@ -569,6 +572,7 @@ class Runtime:
         self.ports.release(sid)
         try:
             agent = self._agents.get(sid)
+            await self.hands.close(sid)
             if isinstance(agent, ExternalAgent):
                 await agent.close()  # 关掉它的适配器进程
             elif agent is not None:
@@ -1081,6 +1085,7 @@ class Runtime:
     async def shutdown(self) -> None:
         await self.taskwork.stop()
         await self.dispatch.shutdown()
+        await self.hands.shutdown()
         for task in list(self._tasks.values()):
             task.cancel()
         for task in list(self._tasks.values()):
