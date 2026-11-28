@@ -106,6 +106,7 @@ import { presenterPosition, shouldIntro, type FxCommand } from '../shared/intro'
 import { IntroDirector } from './intro'
 import { registerAgentBudgetIpc } from './agentBudgetIpc'
 import { registerDeliveryIpc } from './deliveryIpc'
+import { WaitingWatch } from './waitingWatch'
 import { registerAgentScreenshotIpc } from './agentScreenshotIpc'
 import { registerAgentCreateIpc } from './agentCreateIpc'
 import type { TaskWorkRequest } from '../shared/taskWork'
@@ -1911,6 +1912,13 @@ app.whenReady().then(() => {
   createWindow()
   createTray()
   desktop.start()
+  // 「谁在等你」：几个任务等你确认，显示在她身上（主窗口没开也知道）
+  const waitingWatch = new WaitingWatch(() => agentRelay.list(), (n) => win?.webContents.send('agent:waiting', n))
+  win?.webContents.on('did-finish-load', () => {
+    waitingWatch.reset()
+    void waitingWatch.tick()
+  })
+  waitingWatch.start()
   // 自动检查更新：装好的版本才查，开着开关，一天最多一次；启动一分钟后再查，不和启动抢网络
   setTimeout(() => {
     if (app.isPackaged && desktop?.prefs.checkUpdates && dueForCheck(loadSettings().update?.lastCheck)) void checkForUpdate(false)

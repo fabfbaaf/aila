@@ -153,7 +153,7 @@ class ExternalAgent:
                 yield self.session.append({"type": "task_model", "model": model})
             coordination = str((extra or {}).get("collaboration_prompt", ""))
             direct = coordination or (extra or {}).get("creation_draft")
-            prefix = (ASK_NOTE if self._fresh and self.engine.ask_note and not direct else "") + self._handoff_note()
+            prefix = (ASK_NOTE if self._fresh and self.engine.ask_note and not direct else "") + self._rules_note() + self._handoff_note()
             prompt = prefix + (coordination + "\n\n" if coordination else "") + text
             self._fresh = False
             task = asyncio.ensure_future(self._conn.prompt(session_id=self._sid,
@@ -190,6 +190,12 @@ class ExternalAgent:
             await self.close()
         for event in self._close(reason, error, error_code):
             yield event
+
+    def _rules_note(self) -> str:
+        """第一句话前面：这个项目的约定（它自己不读的说明文件、艾拉的项目记忆；开任务时定下来的，runner._create_external）"""
+        if sum(1 for e in self.session.events if e["type"] == "user") != 1:
+            return ""
+        return str(self.session.events[0].get("rules", ""))
 
     def _handoff_note(self) -> str:
         """换模型接着做的第一句：前面加上前情（任务页上还是只显示你说的那句）"""

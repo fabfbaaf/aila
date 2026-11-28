@@ -46,5 +46,6 @@ export const EN14: Record<string, string> = {
   "（跑过的命令退不回去）": " (commands that ran can't be undone)",
   "你验收过": "You accepted",
   "你退回过": "You sent back",
-  "把这一阶段改过的文件退回到上一阶段做完时，再从头做这一阶段（跑过的命令退不回去）": "Roll back the files this stage changed to where the last stage ended, then start this stage over (commands that ran can't be undone)"
+  "把这一阶段改过的文件退回到上一阶段做完时，再从头做这一阶段（跑过的命令退不回去）": "Roll back the files this stage changed to where the last stage ended, then start this stage over (commands that ran can't be undone)",
+  "{n} 个任务等你确认": "{n} tasks waiting for you"
 }

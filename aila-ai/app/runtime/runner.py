@@ -49,7 +49,7 @@ from .planning import (MAX_CONTINUES, PLAN_PROMPT, REDO_NOTE, RESTART_WHY, cut_o
 from .loop import Agent, AgentConfig, Hooks
 from .permissions import MODES, ComputerPolicy, Mode, Policy, Rules
 from .pricing import validate_budget
-from .prompt import build_context
+from .prompt import build_context, shared_rules
 from .review import ReviewError, review_request, review_title
 from .session import Event, Session, SessionStore, latest_turn, turn_edits
 from .shell import Shell, find_shell
@@ -276,6 +276,10 @@ class Runtime:
                 meta["branch"] = asdict(open_branch(root, self.work_dir))
             except BranchError as err:
                 raise RuntimeError_(str(err)) from err
+        # 一份项目约定给所有 Agent：它自己不读的说明文件和艾拉的项目记忆，第一句话前面交给它（prompt.shared_rules）
+        rules = shared_rules(root, engine, self.memory.context(root))
+        if rules:
+            meta["rules"] = rules
         session = self.store.create(root, mode, ENGINES[engine].title, "", meta)
         if budget is not None:
             session.append({"type": "budget", "amount": budget})
