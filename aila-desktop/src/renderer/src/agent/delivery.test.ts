@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DeliveryCard } from '../../../shared/delivery'
 import { validAcceptance } from '../../../shared/delivery'
-import { brief, commentTarget, hasDelivery, parseDiff, putComment } from './delivery'
+import { areasLine, brief, commentTarget, fileImpactLine, hasDelivery, impactOf, parseDiff, putComment } from './delivery'
 
 const DIFF = [
   'diff --git a/src/cart.py b/src/cart.py',
@@ -80,5 +80,22 @@ describe('交付卡', () => {
     for (const bad of [{ ...ok, line: 0 }, { ...ok, line: 1.5 }, { ...ok, side: 'x' }, { ...ok, text: ' ' }, { ...ok, file: '' }, null]) {
       expect(validAcceptance('rejected', '', [bad])).toBe(false)
     }
+  })
+
+  it('影响范围：动到哪几块，选中文件连着谁（子目录里开的任务路径前面多一段）', () => {
+    const impact = {
+      project: { id: 'p', name: 'shop' }, prefix: 'api',
+      areas: [{ id: 'api', files: ['api/cart.py', 'api/routes.py'] }],
+      files: [
+        { path: 'api/cart.py', indexed: true, callers: ['api/routes.py'], more_callers: 2, callees: ['api/db.py'], endpoints: [], tests: ['tests/test_cart.py'] },
+        { path: 'api/new.py', indexed: false }
+      ]
+    }
+    expect(areasLine(impact)).toBe('动到 api（2 个文件）')
+    const cart = impactOf(impact, 'cart.py')!
+    expect(fileImpactLine(cart)).toBe('调用它的：api/routes.py 等 3 个 · 它调用：api/db.py · 用到它的测试：tests/test_cart.py')
+    expect(fileImpactLine(impactOf(impact, 'new.py')!)).toContain('索引里还没有')
+    expect(impactOf({ project: null, files: [] }, 'cart.py')).toBeNull()
+    expect(fileImpactLine({ path: 'x', indexed: true })).toBe('别的文件没有用到它')
   })
 })

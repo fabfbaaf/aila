@@ -78,6 +78,33 @@ def build_context(root: Path, shell_label: str, now: datetime | None = None) -> 
     return "\n".join(lines)
 
 
+# 各家本机 Agent 自己会读的说明文件（读不到的由艾拉在第一句话前面交给它）
+NATIVE_RULES = {"codex": {"AGENTS.md"}, "claude": {"CLAUDE.md", ".claude/CLAUDE.md"}}
+SHARED_BYTES = 16384
+
+
+def shared_rules(root: Path, engine: str, memory: str = "") -> str:
+    """一份项目约定给所有 Agent：项目里的 AGENTS.md / CLAUDE.md 它自己不读的那几份，加上艾拉记的项目记忆。
+    Codex 只读 AGENTS.md、Claude Code 只读 CLAUDE.md，艾拉的项目记忆它们都看不到；开任务时定下来，第一句话前面交给它"""
+    native = NATIVE_RULES.get(engine, set())
+    parts: list[str] = []
+    budget = SHARED_BYTES
+    for name in INSTRUCTION_FILES:
+        path = root / name
+        if name in native or not path.is_file() or budget <= 0:
+            continue
+        text = path.read_bytes()[:budget].decode("utf-8", "replace").strip()
+        budget -= len(text.encode("utf-8"))
+        if text:
+            parts.append(f"<项目说明 来源=\"{name}\">\n{text}\n</项目说明>")
+    if memory.strip():
+        parts.append(memory.strip())
+    if not parts:
+        return ""
+    return ("（艾拉的说明：下面是这个项目的约定，别的 Agent 也照着做；你自己读的说明文件里已经有的就不重复了。"
+            "和代码对不上时以代码为准。）\n" + "\n\n".join(parts) + "\n\n")
+
+
 def _git_summary(root: Path) -> str:
     try:
         branch = _run(root, "git", "rev-parse", "--abbrev-ref", "HEAD")

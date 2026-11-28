@@ -58,6 +58,32 @@ export interface AcceptanceEvent {
   comments: LineComment[]
 }
 
+/** 影响范围（GET /agent/sessions/{id}/impact，aila-ai 的 code/impact.py）：改过的文件在代码图里连着哪些 */
+export interface ImpactFile {
+  path: string
+  indexed?: boolean
+  test?: boolean
+  callers?: string[]
+  more_callers?: number
+  callees?: string[]
+  endpoints?: string[]
+  tests?: string[]
+}
+
+export interface Impact {
+  /** 项目没加进「项目」页（没有代码索引）时是 null，note 里说怎么办 */
+  project: { id: string; name: string } | null
+  note?: string
+  /** 任务目录在项目里的子目录：图里的路径 = prefix/交付卡上的路径 */
+  prefix?: string
+  areas?: { id: string; files: string[] }[]
+  files: ImpactFile[]
+  reach?: number
+  endpoints?: string[]
+  tests?: string[]
+  hidden?: number
+}
+
 export const MAX_COMMENTS = 50
 export const MAX_NOTE = 4000
 

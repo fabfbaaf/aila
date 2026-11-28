@@ -114,6 +114,8 @@ class CodingTools:
         self.shell = shell
         self.snapshots = snapshots
         self.jobs = BackgroundJobs(on_close)
+        # 跑命令时加上的环境变量（这个任务分到的端口，preview.port_env）
+        self.env: dict[str, str] = {}
         self.todos: list[dict[str, str]] = []
         self._computer_target: tuple[dict[str, Any], Path, bool] | None = None
         # 基本工具在前、额外的（代码库）在后，顺序固定
@@ -468,12 +470,12 @@ class CodingTools:
             return Outcome("background 要是 true 或 false。", ok=False)
         if args.get("background"):
             try:
-                job = await self.jobs.start(self.shell, command, self.ws.root)
+                job = await self.jobs.start(self.shell, command, self.ws.root, self.env)
             except JobLimitError as err:
                 return Outcome(str(err), ok=False)
             return self._job_result(job, job.read())
         timeout = float(args.get("timeout") or DEFAULT_TIMEOUT)
-        result = await run(self.shell, command, self.ws.root, timeout)
+        result = await run(self.shell, command, self.ws.root, timeout, self.env)
         return Outcome(result.render(timeout), ok=result.exit_code == 0, extra={"exit_code": result.exit_code})
 
     def _job_result(self, job: Job, content: str) -> Outcome:

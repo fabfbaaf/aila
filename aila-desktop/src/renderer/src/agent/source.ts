@@ -2,7 +2,9 @@
 import { SseParser } from '../../../shared/chat'
 import type { AgentBudgetEvent, AgentCommandList, AgentEngine, AgentEvent, AgentKind, AgentLedger, AgentMemoryNote, AgentMode, AgentSession, AgentSessionSummary, AgentUndoEvent, EngineOption, LocalAgentInfo, ModelGroup, ModelUse, PairPick } from '../../../shared/agent'
 import type { AiResult } from '../../../shared/settings'
-import type { AcceptanceEvent, DeliveryCard, LineComment, Verdict } from '../../../shared/delivery'
+import type { AcceptanceEvent, DeliveryCard, Impact, LineComment, Verdict } from '../../../shared/delivery'
+import type { PreviewList } from '../../../shared/preview'
+import { cleanConflicts, type ConflictMap } from '../../../shared/conflicts'
 import { taskWorkRoute, type TaskWorkRequest, type TaskWorkResponses } from '../../../shared/taskWork'
 import { bridge } from '../platform/bridge'
 import { t } from '../i18n'
@@ -48,7 +50,14 @@ export interface AgentSource {
   discard(sid: string): Promise<AgentEvent>
   undo(sid: string, turnSeq: number): Promise<AgentUndoEvent>
   /** 交付卡：ci=true 时连 PR 上的 CI 一起问（慢一点） */
+  /** 做出来的东西（本机网址、网页图片文档、这个任务的端口）；open 只交第几个，地址由服务重新查 */
+  previews(sid: string): Promise<PreviewList>
+  openPreview(sid: string, kind: 'url' | 'file', index: number): Promise<void>
+  /** 并行任务的冲突预警（只列有预警的任务） */
+  conflicts(): Promise<ConflictMap>
   delivery(sid: string, ci?: boolean): Promise<DeliveryCard>
+  /** 交付卡上的影响范围 */
+  impact(sid: string): Promise<Impact>
   /** 验收：退回修改时服务那边接着开一轮，用 watch 接事件 */
   accept(sid: string, verdict: Verdict, note: string, comments: LineComment[]): Promise<AcceptanceEvent>
   /** 用系统浏览器打开 PR、CI 的链接 */
@@ -110,7 +119,14 @@ function desktop(api: NonNullable<typeof bridge>): AgentSource {
     merge: async (sid, runTests) => unwrap(await api.agentMerge(sid, runTests)),
     discard: async (sid) => unwrap(await api.agentDiscard(sid)),
     undo: async (sid, turnSeq) => unwrap(await api.agentUndo(sid, turnSeq)),
+    previews: async (sid) => unwrap(await api.agentPreviews(sid)),
+    openPreview: async (sid, kind, index) => {
+      const r = await api.agentOpenPreview(sid, kind, index)
+      if (!r.ok) throw new Error(r.error ?? t('打不开这个。'))
+    },
+    conflicts: async () => unwrap(await api.agentConflicts()),
     delivery: async (sid, ci = false) => unwrap(await api.agentDelivery(sid, ci)),
+    impact: async (sid) => unwrap(await api.agentImpact(sid)),
     accept: async (sid, verdict, note, comments) => unwrap(await api.agentAccept(sid, verdict, note, comments)),
     openGithub: async (url) => void unwrap(await api.agentOpenGithub(url)),
     send: (sid, text, review = false, plan = false) => api.agentSend(sid, text, review, plan),
@@ -211,7 +227,16 @@ function web(): AgentSource {
     merge: (sid, runTests) => call('POST', `/agent/sessions/${sid}/merge`, { run_tests: runTests }),
     discard: (sid) => call('POST', `/agent/sessions/${sid}/discard`),
     undo: (sid, turnSeq) => call('POST', `/agent/sessions/${encodeURIComponent(sid)}/undo`, { turn_seq: turnSeq }),
+    previews: (sid) => call('GET', `/agent/sessions/${encodeURIComponent(sid)}/previews`),
+    // 浏览器里调试：问服务要到地址，网址用新标签页打开，文件打不开（浏览器读不了本机路径）
+    openPreview: async (sid, kind, index) => {
+      const found = (await call('POST', `/agent/sessions/${encodeURIComponent(sid)}/previews/resolve`, { kind, index })) as { kind: string; url?: string }
+      if (found.kind === 'url' && found.url) window.open(found.url, '_blank', 'noopener')
+      else throw new Error(t('浏览器调试时打不开本机文件。'))
+    },
+    conflicts: async () => cleanConflicts(await call('GET', '/agent/conflicts')),
     delivery: (sid, ci = false) => call('GET', `/agent/sessions/${encodeURIComponent(sid)}/delivery?ci=${ci}`),
+    impact: (sid) => call('GET', `/agent/sessions/${encodeURIComponent(sid)}/impact`),
     accept: (sid, verdict, note, comments) => call('POST', `/agent/sessions/${encodeURIComponent(sid)}/acceptance`, { verdict, note, comments }),
     openGithub: async (url) => void window.open(url, '_blank', 'noopener'),
     send: (sid, text, review = false, plan = false) =>

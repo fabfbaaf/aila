@@ -3,7 +3,10 @@
   POST   /agent/sessions                   新建会话 {cwd, mode, isolate（在新分支上做）}
   POST   /agent/sessions/{id}/merge        在新分支上做时：跑测试、合并回你的代码 {run_tests}
   POST   /agent/sessions/{id}/discard      放弃分支（你的代码保持原样）
+  GET    /agent/sessions/{id}/impact       交付卡上的影响范围：改过的文件在代码图里连着哪些（项目要先加进「项目」页）
   GET    /agent/sessions/{id}/delivery     交付卡：改了哪些文件和 diff、最后一次测试、PR 和 CI、验收结论（?ci=false 不问 CI）
+  GET    /agent/sessions/{id}/previews     做出来的东西：本机网址（在不在跑）、新建改过的网页图片文档、这个任务的端口
+  POST   /agent/sessions/{id}/previews/resolve 点了第几个 {kind: url|file, index}：交回重新查过的地址或路径（桌面端拿去打开）
   POST   /agent/sessions/{id}/acceptance   验收 {verdict: accepted | rejected, note, comments: [{file, line, side, text}]}；退回修改会接着做一轮
   POST   /agent/tasks                      新建会话并马上开始做 {text, cwd 或 project（代码库里的项目 id）, mode}
   GET    /agent/sessions                   会话列表（最近的在前）
@@ -19,6 +22,7 @@
   POST   /agent/sessions/{id}/compact      手动压缩上下文
   GET    /agent/sessions/{id}/context      上下文账本：上下文由哪几块组成、各占多少
   POST   /agent/confirm                    回答她的确认 {id, approved, remember}
+  GET    /agent/conflicts                  并行任务的冲突预警：哪些任务和你的改动、和别的任务改了同一个文件
   GET    /agent/commands?cwd=&kind=        自定义命令：项目 .aila/commands/ 和自己的 commands/ 里的「/名字」
   GET    /agent/memory?cwd=                项目记忆：她在这个项目里记下的约定（下次开会话时带上）
   POST   /agent/memory                     加一条 {cwd, text}
@@ -51,6 +55,7 @@ from ..deps import get_catalog, get_runtime
 from ..gemini_tasks import conversation_url, status as gemini_status
 from ..runtime.branch import BranchError
 from ..runtime.collaboration import MAX_COLLABORATORS, CollaborationError
+from ..runtime.hands import is_hands_tool
 from ..runtime.dispatch import SERVER_NAME, DispatchError
 from ..runtime.localagents import ACCOUNT_SLOTS, AgentEngine, LocalAgentError, account_home, detect, install_adapters, login_command
 from ..runtime.permissions import MODE_LABELS
@@ -327,6 +332,39 @@ async def delivery(sid: str, ci: bool = True, rt: Runtime = Depends(get_runtime)
     return card
 
 
+@router.get("/sessions/{sid}/previews")
+async def previews(sid: str, rt: Runtime = Depends(get_runtime)) -> dict:
+    try:
+        return await rt.previews(sid)
+    except RuntimeError_ as err:
+        raise HTTPException(404 if rt.store.get(sid) is None else 409, str(err)) from err
+
+
+class PreviewPick(BaseModel):
+    kind: Literal["url", "file"]
+    index: int = Field(ge=0, le=100)
+
+
+@router.post("/sessions/{sid}/previews/resolve")
+async def resolve_preview(sid: str, req: PreviewPick, rt: Runtime = Depends(get_runtime)) -> dict:
+    try:
+        return await rt.resolve_preview(sid, req.kind, req.index)
+    except RuntimeError_ as err:
+        raise HTTPException(404 if rt.store.get(sid) is None else 409, str(err)) from err
+
+
+@router.get("/sessions/{sid}/impact")
+async def impact(sid: str, rt: Runtime = Depends(get_runtime)) -> dict:
+    """交付卡上的影响范围：改过的文件在代码图里连着哪些（调用它的、它调用的、接口、测试）"""
+    try:
+        found = await rt.impact(sid)
+    except RuntimeError_ as err:
+        raise HTTPException(404 if rt.store.get(sid) is None else 409, str(err)) from err
+    if found.get("note"):
+        found["note"] = localize(found["note"])
+    return found
+
+
 @router.post("/sessions/{sid}/acceptance")
 async def accept(sid: str, req: Accept, rt: Runtime = Depends(get_runtime)) -> Event:
     if rt.store.get(sid) is None:
@@ -468,6 +506,12 @@ class MemoryNote(BaseModel):
 class ForgetNote(BaseModel):
     cwd: str = Field(min_length=1, max_length=1000)
     id: str = Field(min_length=1, max_length=64)
+
+
+@router.get("/conflicts")
+async def conflicts(rt: Runtime = Depends(get_runtime)) -> dict:
+    """并行任务的冲突预警：{任务编号: [{kind: yours|task, files, count, with?, title?}]}（只列有预警的）"""
+    return await asyncio.to_thread(rt.conflicts.get)
 
 
 @router.get("/commands")
@@ -735,11 +779,14 @@ async def bridge(request: Request, rt: Runtime = Depends(get_runtime)) -> Respon
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": rt.dispatch.tools_for(parent)})
+        return ok({"tools": [*rt.dispatch.tools_for(parent), *rt.hands.specs(parent)]})
     if method == "tools/call":
         name, args = str(params.get("name", "")), params.get("arguments") or {}
         try:
-            text, error = await rt.dispatch.call(parent, name, args if isinstance(args, dict) else {}), False
+            if is_hands_tool(name):  # 艾拉的浏览器、问你一句（runtime/hands.py）
+                text, error = await rt.hands.call(parent, name, args if isinstance(args, dict) else {})
+            else:
+                text, error = await rt.dispatch.call(parent, name, args if isinstance(args, dict) else {}), False
         except (DispatchError, RuntimeError_) as err:
             text, error = str(err), True
         return ok({"content": [{"type": "text", "text": text}], "isError": error})

@@ -6,7 +6,7 @@ import { tm } from './lang'
 
 export function registerDeliveryIpc(
   ipc: Pick<IpcMain, 'handle'>,
-  relay: Pick<AgentRelay, 'delivery' | 'accept'>,
+  relay: Pick<AgentRelay, 'delivery' | 'accept' | 'impact'>,
   fromMain: (event: { sender: WebContents }) => boolean,
   sidOk: (sid: unknown) => sid is string,
   openExternal: (url: string) => Promise<void>
@@ -14,6 +14,10 @@ export function registerDeliveryIpc(
   ipc.handle('agent:delivery', (event, sid: unknown, ci: unknown) => {
     if (!fromMain(event) || !sidOk(sid)) return { ok: false, error: tm('只有主窗口能用') }
     return relay.delivery(sid, ci === true)
+  })
+  ipc.handle('agent:impact', (event, sid: unknown) => {
+    if (!fromMain(event) || !sidOk(sid)) return { ok: false, error: tm('只有主窗口能用') }
+    return relay.impact(sid)
   })
   ipc.handle('agent:accept', (event, sid: unknown, verdict: unknown, note: unknown, comments: unknown) => {
     if (!fromMain(event) || !sidOk(sid)) return { ok: false, error: tm('只有主窗口能用') }

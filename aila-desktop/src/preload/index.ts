@@ -41,7 +41,9 @@ import type { ClaudeQuotaConfig, ProviderQuota, QuotaRecord } from '../shared/pr
 import type { Creation, CreationAction, CreationBrief, CreationFile, CreationKind } from '../shared/creation'
 import type { DiaryEntry, Work, WorkDetail } from '../shared/studio'
 import type { ReviewEntry } from '../shared/review'
-import type { AcceptanceEvent, DeliveryCard, LineComment, Verdict } from '../shared/delivery'
+import type { AcceptanceEvent, DeliveryCard, Impact, LineComment, Verdict } from '../shared/delivery'
+import type { PreviewList } from '../shared/preview'
+import type { ConflictMap } from '../shared/conflicts'
 import type { AgentActivity, AgentBudgetEvent, AgentCommandList, AgentEngine, AgentEvent, AgentKind, AgentLedger, AgentMemoryNote, AgentMode, AgentSession, AgentSessionSummary, AgentUndoEvent, ComputerContext, EngineOption, LocalAgentInfo, ModelGroup, ModelUse, PairPick } from '../shared/agent'
 import type { ChunkSource, CodeGraph, LocatedError, OutlineItem, PendingFix, WorkbenchFocus } from '../shared/workbench'
 import type { AreaView, ChainView, Diagnosis, EndpointInfo, ExplainDepth, ExplainTarget, Explanation, FileDetail, FunctionDetail } from '../shared/understand'
@@ -90,6 +92,8 @@ const api = {
   getLastModel: (): Promise<LoadedModel | null> => ipcRenderer.invoke('model:get-last'),
   onCursor: (cb: (p: { x: number; y: number }) => void): Unsubscribe => listen('cursor', cb),
   onModelLoaded: (cb: (model: LoadedModel) => void): Unsubscribe => listen('model:loaded', cb),
+  /** 几个编程任务在等你（确认、看计划）：显示在她身上 */
+  onAgentWaiting: (cb: (count: number) => void): Unsubscribe => listen('agent:waiting', cb),
 
   // 对话
   chatStart: (id: number, messages: ChatMessage[]): void => ipcRenderer.send('chat:start', id, messages),
@@ -237,6 +241,11 @@ const api = {
   agentUndo: (sid: string, turnSeq: number): Promise<AiResult<AgentUndoEvent>> => ipcRenderer.invoke('agent:undo', sid, turnSeq),
   /** 交付卡（ci：要不要问 PR 上的 CI，慢一点）和验收（退回修改会接着做一轮） */
   agentDelivery: (sid: string, ci: boolean): Promise<AiResult<DeliveryCard>> => ipcRenderer.invoke('agent:delivery', sid, ci),
+  agentPreviews: (sid: string): Promise<AiResult<PreviewList>> => ipcRenderer.invoke('agent:previews', sid),
+  agentOpenPreview: (sid: string, kind: 'url' | 'file', index: number): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke('agent:open-preview', sid, kind, index),
+  agentConflicts: (): Promise<AiResult<ConflictMap>> => ipcRenderer.invoke('agent:conflicts'),
+  agentImpact: (sid: string): Promise<AiResult<Impact>> => ipcRenderer.invoke('agent:impact', sid),
   agentAccept: (sid: string, verdict: Verdict, note: string, comments: LineComment[]): Promise<AiResult<AcceptanceEvent>> =>
     ipcRenderer.invoke('agent:accept', sid, verdict, note, comments),
   /** 用系统浏览器打开交付卡上的 PR、CI 链接（只认 GitHub） */

@@ -9,6 +9,14 @@
 - 危险命令（删除、推送、发布……）任何模式都要问；问你时给你看的 diff、命令由这里的代码生成，不用它的描述
 - 它在只读沙箱里自己跑的查看类命令不经过我们（和艾拉的「读不用问」一样）
 
+它另外发来的几样也接上（以前丢掉了）：
+- 思考过程（agent_thought_chunk）：和艾拉自己的模型一样，边想边推 reasoning_delta，记在那条 assistant 的 reasoning 里
+- 它自己的斜杠命令（available_commands_update）：变了就记一条 engine_commands，任务页输入「/」时列出来；
+  艾拉自己的命令（/commit 这些）同名时还是艾拉的，别的原样发给它
+- 用量（usage_update：上下文用了多少、一共多大、花了多少钱）：一轮结束前记一条 engine_usage
+- 它建议的下一句（prompt_suggestions_update）：一轮结束前记一条 engine_suggestions，任务页显示在输入框上面，点了填进去、不直接发
+这些都只是它说的数据，不改权限，也不替你发任何东西。
+
 续跑：ACP 会话的编号记在日志里（engine_session），艾拉重启、适配器换了进程以后用「加载会话」接着之前的上下文说；
 加载时它会把以前的对话重放一遍，这些不再记进日志。
 打断：取消这一轮（session/cancel），进程留着，下次接着用。
@@ -41,6 +49,9 @@ INIT_TIMEOUT = 60
 SESSION_TIMEOUT = 120
 MAX_OUTPUT = 20_000
 MAX_DIFF = 60_000
+MAX_THOUGHT = 20_000
+MAX_COMMANDS = 80
+MAX_SUGGESTIONS = 4
 
 # 告诉 Codex：只读沙箱里要改东西就请求批准，不要直接放弃（不说的话它会回一句「我只有只读权限」就停了）
 ASK_NOTE = (
@@ -122,6 +133,9 @@ class ExternalAgent:
         self._replay: list[tuple[str, str]] | None = None
         self._queue: asyncio.Queue[Event] | None = None
         self._text = ""
+        self._thought = ""  # 这一步的思考过程（agent_thought_chunk）
+        self._usage: dict[str, Any] | None = None  # 这一轮最后一次 usage_update
+        self._suggestions: list[str] | None = None  # 这一轮最后一次 prompt_suggestions_update
         self._tools: dict[str, dict[str, Any]] = {}
         self._rejected = ""
         self._said = ""
@@ -141,6 +155,7 @@ class ExternalAgent:
         self._queue = asyncio.Queue()
         self._old.update(self._tools)  # 上一轮（可能被打断）的工具晚到的消息不算这一轮的
         self._text, self._tools, self._rejected = "", {}, ""
+        self._thought, self._usage, self._suggestions = "", None, None
         self._said, self._system_error = "", False
         reason, error, error_code = "done", "", ""
         task: asyncio.Future[Any] | None = None
@@ -153,7 +168,7 @@ class ExternalAgent:
                 yield self.session.append({"type": "task_model", "model": model})
             coordination = str((extra or {}).get("collaboration_prompt", ""))
             direct = coordination or (extra or {}).get("creation_draft")
-            prefix = (ASK_NOTE if self._fresh and self.engine.ask_note and not direct else "") + self._handoff_note()
+            prefix = (ASK_NOTE if self._fresh and self.engine.ask_note and not direct else "") + self._rules_note() + self._handoff_note()
             prompt = prefix + (coordination + "\n\n" if coordination else "") + text
             self._fresh = False
             task = asyncio.ensure_future(self._conn.prompt(session_id=self._sid,
@@ -190,6 +205,12 @@ class ExternalAgent:
             await self.close()
         for event in self._close(reason, error, error_code):
             yield event
+
+    def _rules_note(self) -> str:
+        """第一句话前面：这个项目的约定（它自己不读的说明文件、艾拉的项目记忆；开任务时定下来的，runner._create_external）"""
+        if sum(1 for e in self.session.events if e["type"] == "user") != 1:
+            return ""
+        return str(self.session.events[0].get("rules", ""))
 
     def _handoff_note(self) -> str:
         """换模型接着做的第一句：前面加上前情（任务页上还是只显示你说的那句）"""
@@ -232,9 +253,30 @@ class ExternalAgent:
                 info["done"] = True
                 events.append(self.session.append({"type": "tool", "id": call_id, "name": info["name"],
                                                    "status": status, "content": "没做完就停了。"}))
+        if self._usage:
+            events.append(self.session.append({"type": "engine_usage", **self._usage}))
+        if self._suggestions and reason == "done":
+            events.append(self.session.append({"type": "engine_suggestions", "items": self._suggestions}))
+        self._usage, self._suggestions = None, None
         events.append(self.session.append({"type": "turn_end", "reason": reason, **({"error": error} if error else {}),
                                            "cost": None, **({"error_code": error_code} if reason == "error" and error_code else {})}))
         return events
+
+    def _record_commands(self, raw: Any) -> None:
+        """它的斜杠命令：和上次记的不一样才记一条（日志只追加）"""
+        commands = []
+        for c in (raw or [])[:MAX_COMMANDS]:
+            name = str(getattr(c, "name", "") or "").strip().lstrip("/")
+            if not name or len(name) > 60 or not re.fullmatch(r"[\w:.-]+", name):
+                continue
+            hint = getattr(getattr(getattr(c, "input", None), "root", None), "hint", "") or ""
+            commands.append({"name": name, "description": str(getattr(c, "description", "") or "")[:200],
+                             **({"hint": str(hint)[:120]} if hint else {})})
+        last = next((e for e in reversed(self.session.events) if e["type"] == "engine_commands"), None)
+        if last is None and not commands:
+            return
+        if last is None or last.get("commands") != commands:
+            self.session.append({"type": "engine_commands", "commands": commands})
 
     def repair(self) -> list[Event]:
         """上次没做完就断了的一轮：补完整，记成被打断"""
@@ -419,6 +461,9 @@ class ExternalAgent:
         if kind == "config_option_update":  # 它的设置变了（换了模型）：不管在不在一轮里都记
             self._record_options(getattr(update, "config_options", None))
             return
+        if kind == "available_commands_update":  # 它的斜杠命令：开会话、加载会话时就会发，不管在不在一轮里都记
+            self._record_commands(getattr(update, "available_commands", None))
+            return
         if self._loading:
             if self._replay is not None and kind in ("user_message_chunk", "agent_message_chunk"):
                 text = getattr(getattr(update, "content", None), "text", None)
@@ -438,6 +483,17 @@ class ExternalAgent:
                 self._text += text
                 self._said = (self._said + text)[-2000:]
                 self._queue.put_nowait({"type": "text_delta", "text": text})
+        elif kind == "agent_thought_chunk":
+            text = getattr(getattr(update, "content", None), "text", None)
+            if text:
+                self._thought = (self._thought + text)[-MAX_THOUGHT:]
+                self._queue.put_nowait({"type": "reasoning_delta", "text": text})
+        elif kind == "usage_update":
+            cost = getattr(update, "cost", None)
+            self._usage = {"used": int(getattr(update, "used", 0) or 0), "size": int(getattr(update, "size", 0) or 0),
+                           **({"cost": float(cost.amount), "currency": str(cost.currency)} if cost is not None else {})}
+        elif kind == "prompt_suggestions_update":
+            self._suggestions = _suggestions(getattr(update, "suggestions", None))
         elif kind == "session_info_update":
             # Codex 这一轮出了系统错误（比如模型不能用）：它照样说「结束」，这里记下来按出错算
             meta = getattr(update, "field_meta", None) or {}
@@ -462,10 +518,12 @@ class ExternalAgent:
 
     def _flush(self, calls: list[dict[str, Any]] | None = None) -> Event | None:
         """攒着的话（和这一步要调的工具）记成一条 assistant；什么都没有就不记"""
-        if not self._text and not calls:
+        if not self._text and not calls and not self._thought:
             return None
         text, self._text = self._text, ""
-        return self.session.append({"type": "assistant", "text": text, "tool_calls": calls or []})
+        thought, self._thought = self._thought, ""
+        return self.session.append({"type": "assistant", "text": text, "tool_calls": calls or [],
+                                    **({"reasoning": thought} if thought else {})})
 
     def _tool_start(self, update: Any) -> None:
         call_id = str(getattr(update, "tool_call_id", ""))
@@ -605,6 +663,16 @@ def _choose(option: Any) -> Any:
     return schema.RequestPermissionResponse(outcome=schema.AllowedOutcome(option_id=option.option_id, outcome="selected"))
 
 
+def _suggestions(raw: Any) -> list[str]:
+    """它建议的下一句：每条拼成一段文字（只要文字块）"""
+    out = []
+    for s in (raw or [])[:MAX_SUGGESTIONS]:
+        text = "".join(str(getattr(b, "text", "") or "") for b in (getattr(s, "prompt", None) or [])).strip()
+        if text:
+            out.append(text[:500])
+    return out
+
+
 def _todo_status(status: str) -> str:
     return {"in_progress": "in_progress", "completed": "completed"}.get(str(status), "pending")
 
@@ -637,12 +705,14 @@ def _is_mcp(title: str) -> bool:
 
 
 def _own_tool(title: str) -> bool:
-    """是不是艾拉给它的派工工具：Codex 叫它「mcp.aila.delegate」，Claude Code 叫「mcp__aila__delegate」"""
+    """是不是艾拉给它的工具（派工、浏览器、问你一句）：Codex 叫它「mcp.aila.delegate」，Claude Code 叫「mcp__aila__delegate」。
+    这些在艾拉那边按艾拉的规则问过了（dispatch.py、hands.py），它这边不再问一遍"""
     from .dispatch import SERVER_NAME, TOOLS
+    from .hands import Hands
 
     name = title.strip()
     for prefix in (f"mcp.{SERVER_NAME}.", f"mcp__{SERVER_NAME}__"):
-        if name.startswith(prefix) and name[len(prefix):] in {t["name"] for t in TOOLS}:
+        if name.startswith(prefix) and name[len(prefix):] in {t["name"] for t in TOOLS} | Hands.names():
             return True
     return False
 

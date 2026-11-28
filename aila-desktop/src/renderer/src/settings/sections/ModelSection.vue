@@ -15,6 +15,8 @@ const baseUrl = ref('')
 const model = ref('')
 const coderModel = ref('')
 const coderFastModel = ref('')
+const coderPlanModel = ref('')
+const coderReviewModel = ref('')
 const apiKey = ref('')
 const provider = ref<'bocha' | 'tavily' | 'none'>('bocha')
 const searchKey = ref('')
@@ -79,6 +81,8 @@ function fill(s: AiSettings): void {
   model.value = s.llm.model
   coderModel.value = s.llm.coderModel ?? ''
   coderFastModel.value = s.llm.coderFastModel ?? ''
+  coderPlanModel.value = s.llm.coderPlanModel ?? ''
+  coderReviewModel.value = s.llm.coderReviewModel ?? ''
   provider.value = s.search.provider
   brain.value = s.chatBrain ?? ''
   brainModel.value = s.chatBrainModel ?? ''
@@ -104,7 +108,9 @@ async function saveLlm(): Promise<void> {
     llmBaseUrl: baseUrl.value.trim(),
     llmModel: model.value.trim(),
     coderModel: coderModel.value.trim(),
-    coderFastModel: coderFastModel.value.trim()
+    coderFastModel: coderFastModel.value.trim(),
+    coderPlanModel: coderPlanModel.value.trim(),
+    coderReviewModel: coderReviewModel.value.trim()
   }
   if (apiKey.value.trim()) update.llmApiKey = apiKey.value.trim()
   if (await save(update, llmMsg)) await test()
@@ -172,6 +178,20 @@ onActivated(load) // 第一次显示和每次切回来都会触发（KeepAlive�
         <div>
           <input v-model="coderFastModel" type="text" list="aila-models" spellcheck="false" :placeholder="t('留空 = 和编程用的一样')" />
           <span class="hint">{{ t('她派助手去翻代码、查问题时用。只读不改，用便宜快的就够了') }}</span>
+        </div>
+      </div>
+      <div class="row">
+        <span class="label">{{ t('出方案用的模型') }}</span>
+        <div>
+          <input v-model="coderPlanModel" type="text" list="aila-models" spellcheck="false" :placeholder="t('留空 = 和编程用的一样')" />
+          <span class="hint">{{ t('「出方案」那一轮用：想得深一点的推理模型合适；按计划一阶段一阶段做时还用编程的模型') }}</span>
+        </div>
+      </div>
+      <div class="row">
+        <span class="label">{{ t('审查用的模型') }}</span>
+        <div>
+          <input v-model="coderReviewModel" type="text" list="aila-models" spellcheck="false" :placeholder="t('留空 = 和编程用的一样')" />
+          <span class="hint">{{ t('/review 那一轮用：换一家模型来审，更容易看出写代码的那个看漏的地方') }}</span>
         </div>
       </div>
       <div class="row">

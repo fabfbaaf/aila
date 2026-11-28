@@ -7,6 +7,7 @@
 
 import asyncio
 import logging
+import secrets
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -44,12 +45,15 @@ from .memory import ProjectMemory, project_key, remember_tool
 from ..memory.episodes import coding_context, task_episode
 from ..memory.store import MemoryStore
 from ..tools.search import SearchProvider
+from . import preview as previewmod
+from .conflicts import ConflictWatch
+from .hands import Hands
 from .planning import (MAX_CONTINUES, PLAN_PROMPT, REDO_NOTE, RESTART_WHY, cut_off, plan_state, plan_title, plan_tools,
                        restart_text, resumed_after_restart, stage_edits, stage_message)
 from .loop import Agent, AgentConfig, Hooks
 from .permissions import MODES, ComputerPolicy, Mode, Policy, Rules
 from .pricing import validate_budget
-from .prompt import build_context
+from .prompt import build_context, shared_rules
 from .review import ReviewError, review_request, review_title
 from .session import Event, Session, SessionStore, latest_turn, turn_edits
 from .shell import Shell, find_shell
@@ -103,6 +107,7 @@ class Runtime:
         language: Callable[[], str] = lambda: "zh",
         web_search: Callable[[], SearchProvider | None] | None = None,
         bridge_url: str | None = None,
+        phase_factory: Callable[[str], CoderModel] | None = None,
         knowledge: Callable[[], KnowledgeBase] | None = None,
         reranker: Callable[[], Score | None] = lambda: None,
     ) -> None:
@@ -133,6 +138,9 @@ class Runtime:
         self.video = VideoRuntime(data_dir / "video-runtime")
         self.mcp = McpManager(mcp_config or data_dir / "mcp.json", extensions=self.extensions)
         self.model_factory = model_factory
+        # 分阶段的模型：出方案（plan）、审查（review）那一轮可以换一个；没给就都用 model_factory。
+        # 只在一轮开头换（一轮里不换），换了的那个模型自己的前缀缓存照样命中；日志里每一轮的 user 事件记着用的哪个
+        self.phase_factory = phase_factory
         # 「快模型」：派出去查资料的子 Agent 用（explore 工具），没给就和主模型一样
         self.fast_factory = fast_factory or model_factory
         # 联网搜索用哪家（设置里换了就用新的）；没给就是不能搜（测试里不联网）
@@ -152,6 +160,15 @@ class Runtime:
         self._reviewing: dict[str, Mode] = {}
         # 跨 Agent 派工：本机 Agent 当主 Agent 时给它挂的派工工具（dispatch.py）；bridge_url 是艾拉自己的地址
         self.dispatch = Dispatch(self, bridge_url)
+        # 每个项目任务一段自己的端口（preview.py），起开发服务器不和别的任务撞
+        self.ports = previewmod.PortBook(data_dir / "ports.json")
+        # 并行任务的冲突预警（conflicts.py）：结果缓存一会儿；有任务做完一轮、合并、放弃分支就作废重算
+        self.conflicts = ConflictWatch(self.store)
+        self.watchers.append(
+            lambda _sid, e: self.conflicts.invalidate() if e.get("type") in ("turn_end", "merge", "branch_closed") else None
+        )
+        # 艾拉的手（浏览器、问你一句）交给本机 Agent，挂在同一个 MCP 服务上（hands.py）
+        self.hands = Hands(self)
         self.taskwork = TaskWork(self)
 
     # ---------- 会话 ----------
@@ -206,18 +223,28 @@ class Runtime:
             session = self.store.create(root, mode, model.name,
                                         build_computer_context(root, computer_shell().label, self.computer_inventory) + skill_note + note,
                                         {"kind": "computer", **skill_meta})
-        elif not isolate and branch is None:
-            session = self.store.create(root, mode, model.name,
-                                        build_context(root, self.shell.label) + self.memory.context(root)
-                                        + self._recall(root) + skill_note + note, skill_meta)
         else:
+            pending = f"new-{secrets.token_hex(6)}"
+            first, last = self.ports.allocate(pending)
+            ports = previewmod.port_note(first, last)
+            skill_meta = {**skill_meta, "ports": [first, last]}
             try:
-                info = BranchInfo.of(branch) if branch is not None else open_branch(root, self.work_dir)
-            except BranchError as err:
-                raise RuntimeError_(str(err)) from err
-            context = (build_context(info.workdir, self.shell.label) + BRANCH_NOTE.format(branch=info.branch, project=root)
-                       + self.memory.context(root) + self._recall(root) + skill_note + note)
-            session = self.store.create(root, mode, model.name, context, {"branch": asdict(info), **skill_meta})
+                if not isolate and branch is None:
+                    session = self.store.create(root, mode, model.name,
+                                                build_context(root, self.shell.label) + self.memory.context(root)
+                                                + self._recall(root) + ports + skill_note + note, skill_meta)
+                else:
+                    try:
+                        info = BranchInfo.of(branch) if branch is not None else open_branch(root, self.work_dir)
+                    except BranchError as err:
+                        raise RuntimeError_(str(err)) from err
+                    context = (build_context(info.workdir, self.shell.label) + BRANCH_NOTE.format(branch=info.branch, project=root)
+                               + self.memory.context(root) + self._recall(root) + ports + skill_note + note)
+                    session = self.store.create(root, mode, model.name, context, {"branch": asdict(info), **skill_meta})
+            except BaseException:
+                self.ports.release(pending)
+                raise
+            self.ports.rename(pending, session.id)
         if budget is not None:
             session.append({"type": "budget", "amount": budget})
         return session
@@ -276,6 +303,10 @@ class Runtime:
                 meta["branch"] = asdict(open_branch(root, self.work_dir))
             except BranchError as err:
                 raise RuntimeError_(str(err)) from err
+        # 一份项目约定给所有 Agent：它自己不读的说明文件和艾拉的项目记忆，第一句话前面交给它（prompt.shared_rules）
+        rules = shared_rules(root, engine, self.memory.context(root))
+        if rules:
+            meta["rules"] = rules
         session = self.store.create(root, mode, ENGINES[engine].title, "", meta)
         if budget is not None:
             session.append({"type": "budget", "amount": budget})
@@ -385,13 +416,16 @@ class Runtime:
                      *self.dispatch.planning_tools(sid),
                      remember_tool(self.memory, session.cwd, session.id, lambda: self._last_user_seq(session)),
                      *bridge_tools(self.mcp), *skill_tools]
+        coding = CodingTools(workspace, computer_shell() if computer else self.shell, extra,
+                             snapshots=Snapshots(session.path.with_suffix(".snap")),
+                             on_close=browser.close if browser else None)
+        if isinstance(ports := session.events[0].get("ports"), list) and len(ports) == 2:
+            coding.env = previewmod.port_env(int(ports[0]), int(ports[1]))
         agent = Agent(
             session,
             self.model_factory(),
             # 记忆按你原来的项目记（在新分支上做时也是）
-            CodingTools(workspace, computer_shell() if computer else self.shell, extra,
-                        snapshots=Snapshots(session.path.with_suffix(".snap")),
-                        on_close=browser.close if browser else None),
+            coding,
             policy,  # type: ignore[arg-type]
             self.confirms,
             self.config,
@@ -462,6 +496,63 @@ class Runtime:
         gone = bool(session.events[0].get("branch")) and session.branch is None
         return await asyncio.to_thread(acceptance.card, root, list(session.events), session.branch, gone, with_ci)
 
+    def _preview_root(self, sid: str) -> tuple[Session, Path]:
+        session = self.store.get(sid)
+        if session is None:
+            raise RuntimeError_("没有这个会话。")
+        if session.kind == "computer":
+            raise RuntimeError_("电脑任务没有项目，不在这里打开做出来的东西。")
+        return session, (session.workdir if session.workdir.is_dir() else session.cwd)
+
+    async def previews(self, sid: str) -> dict:
+        """做出来的东西：本机网址（现在有没有在跑）、新建改过的网页图片文档、这个任务的端口（preview.py）"""
+        session, root = self._preview_root(sid)
+        ports = session.events[0].get("ports")
+        span = (int(ports[0]), int(ports[1])) if isinstance(ports, list) and len(ports) == 2 else None
+        return await asyncio.to_thread(previewmod.previews, list(session.events), root, span)
+
+    async def resolve_preview(self, sid: str, kind: str, index: int) -> dict:
+        """桌面端点了第几个：这里重新查一遍，交回真地址 / 真路径"""
+        session, root = self._preview_root(sid)
+        listing = await asyncio.to_thread(previewmod.previews, list(session.events), root, None, False)
+        found = previewmod.resolve(listing, root, kind, index)
+        if found is None:
+            raise RuntimeError_("这个已经打不开了（文件没了，或者列表变了），刷新一下再点。")
+        return found
+
+    async def impact(self, sid: str) -> dict:
+        """交付卡上的影响范围：这次改过的文件在项目的代码图里连着哪些（code/impact.py）。
+        项目没加进「项目」页（没有代码索引）就只说一声，不自己去建索引（建索引慢）"""
+        from ..code.impact import impact
+        from ..code.understand import clean
+
+        session = self.store.get(sid)
+        if session is None:
+            raise RuntimeError_("没有这个会话。")
+        if session.kind == "computer":
+            raise RuntimeError_("电脑任务不在项目里，没有影响范围。")
+        root = session.workdir if session.workdir.is_dir() else session.cwd
+        gone = bool(session.events[0].get("branch")) and session.branch is None
+        changed = await asyncio.to_thread(acceptance.changes, root, list(session.events), session.branch, gone)
+        paths = [f["path"] for f in changed["files"]]
+        projects = self.code_projects() if self.code_projects else None
+        cwd = session.cwd.resolve()
+        found = None
+        for p in projects.all() if projects else []:
+            base = Path(p.root).resolve()
+            if (cwd == base or cwd.is_relative_to(base)) and (found is None or len(str(base)) > len(str(Path(found.root).resolve()))):
+                found = p
+        if found is None or projects is None:
+            return {"project": None, "files": [{"path": p} for p in paths],
+                    "note": "这个项目还没加进「项目」页，没有代码索引：加进去以后这里能看到改动影响了哪些地方。"}
+        index = await asyncio.to_thread(projects.fresh, found.id)
+        raw = await asyncio.to_thread(index.graph)
+        graph = clean(raw)
+        prefix = cwd.relative_to(Path(found.root).resolve()).as_posix()
+        prefix = "" if prefix == "." else prefix
+        result = impact(graph, [f"{prefix}/{p}" if prefix else p for p in paths], raw)
+        return {"project": {"id": found.id, "name": found.name}, "prefix": prefix, **result}
+
     def accept(self, sid: str, verdict: Literal["accepted", "rejected"], note: str = "", comments: list | None = None) -> Event:
         """验收：通过只记一笔；退回修改记一笔，再把意见（代码拼的）交给她接着在这个任务里改"""
         session = self.store.get(sid)
@@ -519,8 +610,10 @@ class Runtime:
         if sid in self._operations or self.dispatch.pair_active(sid):
             raise RuntimeError_("这个会话正在合并、放弃分支或压缩，等它结束再删除。")
         self._deleting.add(sid)
+        self.ports.release(sid)
         try:
             agent = self._agents.get(sid)
+            await self.hands.close(sid)
             if isinstance(agent, ExternalAgent):
                 await agent.close()  # 关掉它的适配器进程
             elif agent is not None:
@@ -732,7 +825,7 @@ class Runtime:
                 events = self._read_only(sid, agent, events)
             self._tasks[sid] = asyncio.create_task(self._drive(sid, events))
             return
-        agent.model = self.model_factory()  # 设置里换了模型或密钥：从这一轮起用新的
+        agent.model = self._model_for(extra)  # 设置里换了模型或密钥：从这一轮起用新的
         events = agent.turn(text.strip(), extra)
         if coordinating:
             events = self._read_only(sid, agent, events)
@@ -741,6 +834,13 @@ class Runtime:
             events = self._read_only(sid, agent, events, hint)
         events = self._with_mcp(agent, events)
         self._tasks[sid] = asyncio.create_task(self._drive(sid, events))
+
+    def _model_for(self, extra: dict | None) -> CoderModel:
+        """这一轮用哪个模型：出方案用规划的，/review 用审查的，别的（平时、按计划做、退回修改）用编程的"""
+        phase = "plan" if (extra or {}).get("plan_request") else "review" if (extra or {}).get("review") else ""
+        if phase and self.phase_factory is not None:
+            return self.phase_factory(phase)
+        return self.model_factory()
 
     # ---------- 长任务：按计划一阶段一阶段做 ----------
 
@@ -1033,6 +1133,7 @@ class Runtime:
     async def shutdown(self) -> None:
         await self.taskwork.stop()
         await self.dispatch.shutdown()
+        await self.hands.shutdown()
         for task in list(self._tasks.values()):
             task.cancel()
         for task in list(self._tasks.values()):
