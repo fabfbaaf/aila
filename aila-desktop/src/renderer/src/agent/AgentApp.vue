@@ -36,8 +36,18 @@ import { canContinue, canRedo, planState } from './plan'
 import PlanCard from './PlanCard.vue'
 import TaskBoard from './TaskBoard.vue'
 import TaskWorkspace from './TaskWorkspace.vue'
+import GeminiConversation from './GeminiConversation.vue'
 
 const source = createAgentSource()
+
+async function saveGeminiLink(url: string | null): Promise<void> {
+  const sid = current.value?.id
+  if (!sid || !source.linkGemini) return
+  const saved = await source.linkGemini(sid, url)
+  if (current.value?.id === sid) current.value.gemini_url = saved.gemini_url
+  const listed = sessions.value.find((session) => session.id === sid)
+  if (listed) listed.gemini_url = saved.gemini_url
+}
 /** 告诉主窗口外壳有几个会话在等你（图标栏的角标） */
 const emit = defineEmits<{ waiting: [count: number] }>()
 const sessions = ref<AgentSessionSummary[]>([])
@@ -896,6 +906,7 @@ source.onEvent((sid, e) => {
   if (['confirm', 'confirm_end', 'plan_pause', 'plan_end', 'plan_decision'].includes(e.type)) void refreshList()
   const near = nearBottom()
   t.value.apply(e)
+  if (e.type === 'gemini_link') current.value.gemini_url = typeof e.url === 'string' ? e.url : null
   if (e.type === 'user' || e.type === 'undo' || e.type === 'branch_closed') closeUndoPreview()
   if (e.type === 'user' || e.type === 'usage' || e.type === 'turn_end' || e.type === 'undo' || e.type === 'budget') void refreshList()
   if (['usage', 'turn_end', 'compaction', 'tool', 'undo'].includes(e.type)) loadLedger()
@@ -1253,6 +1264,9 @@ onBeforeUnmount(() => {
           {{ foldCode ? tr('展开代码') : tr('收起代码') }}
         </button>
       </header>
+      <GeminiConversation v-if="current && source.linkGemini" :key="current.id"
+        :url="current.gemini_url" :save="saveGeminiLink"
+        :open-external="source.openGemini" />
 
       <div v-if="current && view === 'trace'" class="scroll">
         <TraceView :turns="trace" />

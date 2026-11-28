@@ -93,6 +93,8 @@ beforeEach(async () => {
   fixture.source = {
     list: vi.fn(async () => [summary()]),
     get: vi.fn(async () => ({ ...summary(), events: [{ type: 'start', seq: 0, budget: 0.01 }, { type: 'user', seq: 1, t: 1, text: '做任务' }] })),
+    linkGemini: vi.fn(async (_sid: string, url: string | null) => ({ ...summary(), gemini_url: url })),
+    openGemini: vi.fn(async () => true),
     setBudget: vi.fn(), screenshot: vi.fn(async () => 'data:image/png;base64,preview'),
     create: vi.fn(), memory: vi.fn(async () => []), send: vi.fn(), plan: vi.fn(async () => {}),
     pair: vi.fn(async () => ({ message: '' })),
@@ -201,6 +203,34 @@ describe('主任务协作', () => {
       action: 'approve', proposal_id: 'p1',
       picks: [{ agent: 'claude', model: '' }, { agent: 'codex', model: 'gpt-6.2' }]
     })
+  })
+})
+
+describe('任务页的 Gemini 对话', () => {
+  it('校验、保存、打开并解除当前任务的对话关联', async () => {
+    const button = (text: string): ViewNode => find(root, (item) => item.tag === 'button' && viewText(item) === text)!
+    const chat = 'https://gemini.google.com/app/abcdef123456'
+    await button('关联 Gemini 对话').props.onClick()
+    const input = byId(root, 'gemini-link')
+    const form = input.parent!
+    input.value = 'https://example.com'
+    input.listeners.get('input')!({ target: input })
+    await form.props.onSubmit({ preventDefault() {} })
+    await settle()
+    expect(viewText(byId(root, 'gemini-link-error'))).toContain('Gemini')
+    expect(fixture.source.linkGemini).not.toHaveBeenCalled()
+    input.value = `${chat}?hl=en`
+    input.listeners.get('input')!({ target: input })
+    await form.props.onSubmit({ preventDefault() {} })
+    await settle()
+    expect(fixture.source.linkGemini).toHaveBeenCalledWith('s1', chat)
+    await button('打开 Gemini 对话').props.onClick()
+    expect(fixture.source.openGemini).toHaveBeenCalledWith(chat)
+    await button('更改关联').props.onClick()
+    await button('解除关联').props.onClick()
+    await settle()
+    expect(fixture.source.linkGemini).toHaveBeenLastCalledWith('s1', null)
+    expect(button('关联 Gemini 对话')).toBeDefined()
   })
 })
 

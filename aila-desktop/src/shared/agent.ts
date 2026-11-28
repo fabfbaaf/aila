@@ -41,6 +41,7 @@ export interface AgentSessionSummary {
   cwd: string
   kind?: AgentKind
   title: string
+  gemini_url?: string | null
   mode: AgentMode
   model: string
   created?: string

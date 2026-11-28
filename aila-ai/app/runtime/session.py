@@ -18,6 +18,7 @@
   mode         权限模式变了
   budget       用户改了会话的花费上限（不进模型消息）
   title        用户改了会话标题（不进模型消息）
+  gemini_dispatch / gemini_link  Gemini 派工来源、用户关联的原对话（不进模型消息）
   turn_end     一轮结束（done / max_steps / interrupted / error / budget），带本轮费用
   plan_decision  你对她交的计划的决定（批准 / 不要、每阶段要不要停一下）；计划本身在 propose_plan 的 tool 事件里
   plan_pause   按计划做到一半停下了（reason：stopped / blocked / limit / pause_each，text 是给你看的原因）
@@ -188,6 +189,11 @@ class Session:
     def messages(self, system: str) -> list[Message]:
         return derive_messages(system, self.events)
 
+    @property
+    def gemini_url(self) -> str | None:
+        return next((e.get("url") for e in reversed(self.events)
+                     if e["type"] in ("gemini_dispatch", "gemini_link")), None)
+
     def summary(self) -> dict[str, Any]:
         u = self.usage
         return {
@@ -195,6 +201,7 @@ class Session:
             "cwd": str(self.cwd),
             "kind": self.kind,
             "title": self.title,
+            "gemini_url": self.gemini_url,
             "mode": self.mode,
             "model": self.events[0].get("model", ""),
             # 本机的 Codex / Claude Code 在做时是它的名字（codex、claude）；艾拉自己做时没有

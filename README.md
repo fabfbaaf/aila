@@ -131,6 +131,7 @@ cd aila-server
 - 先看 [AGENTS.md](AGENTS.md)：怎么跑测试、代码约定、不能破的安全规则（人和编程助手都照这个来）
 - 各子项目的设计说明在 `aila-ai/`、`aila-desktop/`、`aila-server/` 的 README 里；真机测试计划在 [docs/real-test-plan.md](docs/real-test-plan.md)
 - 写扩展包见 [docs/extensions.md](docs/extensions.md)
+- 用 Google 账号从 Gemini 派工到本机，见 [Gemini 接入说明](docs/gemini.md)
 - 每次推送 GitHub Actions 会跑三套测试（`.github/workflows/test.yml`）
 
 ## 许可证

@@ -3,6 +3,7 @@
     python -m app                       启动 AI 服务
     python -m app --download-models     下载语音模型和向量模型（后面可以跟类别，比如 tts-kokoro）
     python -m app --self-check          打包后的自检：各个库和它们自带的数据文件都能加载
+    python -m app --gemini-gateway      按需启动独立的 Gemini MCP 网关
 """
 
 import sys
@@ -18,6 +19,11 @@ def main(argv: list[str] | None = None) -> int:
         from .selfcheck import main as check
 
         return check()
+    if args[:1] == ["--gemini-gateway"]:
+        from .gemini import main as gateway
+
+        gateway(args[1:])
+        return 0
     if args[:1] == ["--claude-quota"]:
         from .runtime.claude_statusline import main as collect
 

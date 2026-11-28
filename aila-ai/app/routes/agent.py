@@ -48,6 +48,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from ..computer import computer_shell
 from ..code.fix import FixError
 from ..deps import get_catalog, get_runtime
+from ..gemini_tasks import conversation_url, status as gemini_status
 from ..runtime.branch import BranchError
 from ..runtime.collaboration import MAX_COLLABORATORS, CollaborationError
 from ..runtime.dispatch import SERVER_NAME, DispatchError
@@ -105,6 +106,20 @@ class NewTask(BaseModel):
     project: str | None = Field(default=None, max_length=64)  # 代码库里登记的项目 id
     mode: ModeName = "ask"
     kind: Literal["project", "computer"] = "project"
+
+
+class GeminiLink(BaseModel):
+    url: str | None = Field(default=None, max_length=512)
+
+    @field_validator("url")
+    @classmethod
+    def _gemini_url(cls, value: str | None) -> str | None:
+        return conversation_url(value) if value is not None else None
+
+
+class GeminiTask(GeminiLink):
+    cwd: str = Field(min_length=1, max_length=1000)
+    text: str = Field(min_length=1, max_length=8000)
 
 
 class Say(BaseModel):
@@ -180,6 +195,43 @@ async def new_task(req: NewTask, rt: Runtime = Depends(get_runtime)) -> dict:
     except RuntimeError_ as err:
         raise HTTPException(400, str(err)) from err
     return {**session.summary(), "running": True}
+
+
+@router.post("/gemini/tasks", status_code=201)
+async def new_gemini_task(req: GeminiTask, rt: Runtime = Depends(get_runtime)) -> dict:
+    """由本机 Gemini 网关调用。项目必须在艾拉里登记过，操作走原有确认。"""
+    try:
+        root = Path(req.cwd).expanduser().resolve()
+        if not req.text.strip():
+            raise RuntimeError_("要做什么？")
+        if not any(root == Path(path).resolve() for _, path in rt.find_project("")):
+            raise RuntimeError_("先在艾拉里打开或登记这个项目。")
+        session = rt.create(str(root), "ask")
+        session.append({"type": "gemini_dispatch", "url": req.url})
+        rt.start(session.id, req.text.strip())
+    except (OSError, RuntimeError_) as err:
+        raise HTTPException(400, str(err)) from err
+    return gemini_status(rt, session)
+
+
+@router.get("/gemini/tasks/{sid}")
+async def get_gemini_task(sid: str, cwd: str, rt: Runtime = Depends(get_runtime)) -> dict:
+    session = rt.store.get(sid)
+    if (session is None or session.cwd != Path(cwd).expanduser().resolve()
+            or not any(e["type"] == "gemini_dispatch" for e in session.events)):
+        raise HTTPException(404, "没有这个 Gemini 任务。")
+    return gemini_status(rt, session)
+
+
+@router.put("/sessions/{sid}/gemini")
+async def set_gemini_link(sid: str, req: GeminiLink, rt: Runtime = Depends(get_runtime)) -> dict:
+    if rt.store.get(sid) is None:
+        raise HTTPException(404, "没有这个会话。")
+    try:
+        session = rt.link_gemini(sid, req.url)
+    except RuntimeError_ as err:
+        raise HTTPException(409, str(err)) from err
+    return {**session.summary(), "running": rt.running(sid)}
 
 
 @router.get("/sessions")

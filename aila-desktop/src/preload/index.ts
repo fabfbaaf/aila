@@ -200,6 +200,9 @@ const api = {
   // 工作窗口（编程 Agent）：主进程只认工作窗口发来的
   agentList: (q = ''): Promise<AiResult<AgentSessionSummary[]>> => ipcRenderer.invoke('agent:list', q),
   agentGet: (sid: string): Promise<AiResult<AgentSession>> => ipcRenderer.invoke('agent:get', sid),
+  agentLinkGemini: (sid: string, url: string | null): Promise<AiResult<AgentSessionSummary>> =>
+    ipcRenderer.invoke('agent:gemini:link', sid, url),
+  agentOpenGemini: (url: string): Promise<boolean> => ipcRenderer.invoke('agent:gemini:open', url),
   agentCreate: (cwd: string | undefined, mode: AgentMode, isolate = false, budget: number | null = null, kind: AgentKind = 'project',
     engine: AgentEngine | null = null, model = '', collaborators: PairPick[] = []): Promise<AiResult<AgentSessionSummary>> =>
     ipcRenderer.invoke('agent:create', cwd, mode, isolate, budget, kind, engine, model, collaborators),

@@ -85,6 +85,10 @@ export class AgentRelay {
     return this.remember(await this.call<AgentSession>('GET', `/agent/sessions/${encodeURIComponent(sid)}`))
   }
 
+  linkGemini(sid: string, url: string | null): Promise<AiResult<AgentSessionSummary>> {
+    return this.call('PUT', `/agent/sessions/${encodeURIComponent(sid)}/gemini`, { url })
+  }
+
   /** model：保存用户选的模型，连接 Agent 后再生效。 */
   async create(cwd: string | undefined, mode: AgentMode, isolate = false, budget: number | null = null, kind: AgentKind = 'project',
     engine: AgentEngine | null = null, model = '', collaborators: PairPick[] = []): Promise<AiResult<AgentSessionSummary>> {

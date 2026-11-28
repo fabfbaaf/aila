@@ -17,6 +17,8 @@ export interface AgentSource {
   /** q：按标题或项目路径找；空 = 最近的 */
   list(q?: string): Promise<AgentSessionSummary[]>
   rename(sid: string, title: string): Promise<AgentSessionSummary>
+  linkGemini?(sid: string, url: string | null): Promise<AgentSessionSummary>
+  openGemini?(url: string): Promise<boolean>
   remove(sid: string): Promise<void>
   /** 自定义命令：这个项目能用的「/名字」 */
   commands?(cwd: string | null, kind: AgentKind): Promise<AgentCommandList>
@@ -86,6 +88,8 @@ function desktop(api: NonNullable<typeof bridge>): AgentSource {
     taskWork: async (request) => unwrap(await api.agentTaskWork(request)),
     list: async (q = '') => unwrap(await api.agentList(q)),
     rename: async (sid, title) => unwrap(await api.agentRename(sid, title)),
+    linkGemini: async (sid, url) => unwrap(await api.agentLinkGemini(sid, url)),
+    openGemini: (url) => api.agentOpenGemini(url),
     remove: async (sid) => void unwrap(await api.agentDelete(sid)),
     commands: async (cwd, kind) => unwrap(await api.agentCommands(cwd, kind)),
     memory: async (cwd) => unwrap(await api.agentMemory(cwd)),
@@ -187,6 +191,7 @@ function web(): AgentSource {
     },
     list: (q = '') => call('GET', `/agent/sessions${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`),
     rename: (sid, title) => call('PATCH', `/agent/sessions/${encodeURIComponent(sid)}`, { title }),
+    linkGemini: (sid, url) => call('PUT', `/agent/sessions/${encodeURIComponent(sid)}/gemini`, { url }),
     remove: async (sid) => void (await call('DELETE', `/agent/sessions/${encodeURIComponent(sid)}`)),
     commands: (cwd, kind) => call('GET', `/agent/commands?${new URLSearchParams({ kind, ...(cwd ? { cwd } : {}) })}`),
     memory: (cwd) => call('GET', `/agent/memory?cwd=${encodeURIComponent(cwd)}`),

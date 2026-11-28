@@ -79,6 +79,7 @@ import type { AiResult, AiSettingsUpdate, CharacterEvent, SettingsSection, Voice
 import type { PendingFix, WorkbenchFocus } from '../shared/workbench'
 import { isAgentEngine, type AgentMode, type PairAction } from '../shared/agent'
 import { agentInstallUrl } from '../shared/agentInstall'
+import { geminiConversationUrl } from '../shared/gemini'
 import { cleanRoute, routeForSection, toHash, type ShellRoute } from '../shared/shell'
 import { TRAY_16, TRAY_32 } from './trayImage'
 import { DesktopKeeper, type BriefingState } from './desktopKeeper'
@@ -1241,6 +1242,19 @@ function registerIpc(): void {
     fromAgent(e) ? agentRelay.list(typeof q === 'string' ? q.slice(0, 200) : '') : notAllowed
   )
   ipcMain.handle('agent:get', (e, sid: unknown) => (fromAgent(e) && sidOk(sid) ? agentRelay.get(sid) : notAllowed))
+  ipcMain.handle('agent:gemini:link', (e, sid: unknown, url: unknown) => {
+    if (!fromAgent(e) || !sidOk(sid)) return notAllowed
+    if (url === null) return agentRelay.linkGemini(sid, null)
+    const checked = typeof url === 'string' && url.length <= 512 ? geminiConversationUrl(url) : null
+    return checked ? agentRelay.linkGemini(sid, checked) : { ok: false, error: tm('要填 Gemini 原对话的地址，从浏览器地址栏复制。') }
+  })
+  ipcMain.handle('agent:gemini:open', async (e, url: unknown) => {
+    if (!fromAgent(e)) return false
+    const checked = typeof url === 'string' && url.length <= 512 ? geminiConversationUrl(url) : null
+    if (!checked) return false
+    await shell.openExternal(checked)
+    return true
+  })
   registerAgentCreateIpc(ipcMain, agentRelay, fromAgent)
   ipcMain.handle('agent:taskwork', (e, request: TaskWorkRequest | null) =>
     fromAgent(e) && request && typeof request === 'object' && typeof request.action === 'string'

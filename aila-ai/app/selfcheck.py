@@ -89,7 +89,11 @@ def _screen() -> None:
 
 
 def _mcp() -> None:
-    import mcp  # noqa: F401
+    from .gemini import create_gateway
+    from .gemini_auth import GeminiAuthorization
+
+    # 检查打包后的 MCP 服务端也能加载 OAuth 和独立网关，构造应用时不监听端口。
+    create_gateway(GeminiAuthorization("https://example.org"), "smoke", 8765)
 
 
 def _app() -> None:

@@ -497,6 +497,16 @@ class Runtime:
         self._publish(sid, session.append({"type": "title", "title": title}))
         return session
 
+    def link_gemini(self, sid: str, url: str | None) -> Session:
+        """把会话关联记到日志，正在看的任务页也能收到这条事件。"""
+        if sid in self._deleting:
+            raise RuntimeError_("这个会话正在删除，不能关联 Gemini。")
+        session = self.store.get(sid)
+        if session is None:
+            raise RuntimeError_("没有这个会话。")
+        self._publish(sid, session.append({"type": "gemini_link", "url": url}))
+        return session
+
     async def delete(self, sid: str) -> None:
         """先停掉会话的后台进程、放弃分支，再移除日志和订阅；不打断正在做的轮次。"""
         if sid in self._deleting:

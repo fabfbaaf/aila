@@ -18,8 +18,8 @@ python-docx>=1.1
 markitdown[pptx,xlsx]>=0.1.9,<0.2
 # 作品页：生成文字和讲稿可编辑的 PowerPoint
 python-pptx>=1.0,<2
-# 接入外部工具（MCP 协议）
-mcp>=2.0
+# 接入外部工具和 Gemini 网关（2.3 提供网关用的 OAuth 资源校验）
+mcp>=2.3
 # 她自己的浏览器窗口：驱动本机的 Edge / Chrome（不用 playwright install 另外下载浏览器）
 playwright>=1.50
 # 看屏幕找报错：截图、本地文字识别（模型随安装包自带）
