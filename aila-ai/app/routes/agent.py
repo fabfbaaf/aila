@@ -21,6 +21,7 @@
   POST   /agent/sessions/{id}/compact      手动压缩上下文
   GET    /agent/sessions/{id}/context      上下文账本：上下文由哪几块组成、各占多少
   POST   /agent/confirm                    回答她的确认 {id, approved, remember}
+  GET    /agent/conflicts                  并行任务的冲突预警：哪些任务和你的改动、和别的任务改了同一个文件
   GET    /agent/commands?cwd=&kind=        自定义命令：项目 .aila/commands/ 和自己的 commands/ 里的「/名字」
   GET    /agent/memory?cwd=                项目记忆：她在这个项目里记下的约定（下次开会话时带上）
   POST   /agent/memory                     加一条 {cwd, text}
@@ -491,6 +492,12 @@ class MemoryNote(BaseModel):
 class ForgetNote(BaseModel):
     cwd: str = Field(min_length=1, max_length=1000)
     id: str = Field(min_length=1, max_length=64)
+
+
+@router.get("/conflicts")
+async def conflicts(rt: Runtime = Depends(get_runtime)) -> dict:
+    """并行任务的冲突预警：{任务编号: [{kind: yours|task, files, count, with?, title?}]}（只列有预警的）"""
+    return await asyncio.to_thread(rt.conflicts.get)
 
 
 @router.get("/commands")

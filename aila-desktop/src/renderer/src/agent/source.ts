@@ -4,6 +4,7 @@ import type { AgentBudgetEvent, AgentCommandList, AgentEngine, AgentEvent, Agent
 import type { AiResult } from '../../../shared/settings'
 import type { AcceptanceEvent, DeliveryCard, LineComment, Verdict } from '../../../shared/delivery'
 import type { PreviewList } from '../../../shared/preview'
+import { cleanConflicts, type ConflictMap } from '../../../shared/conflicts'
 import { taskWorkRoute, type TaskWorkRequest, type TaskWorkResponses } from '../../../shared/taskWork'
 import { bridge } from '../platform/bridge'
 import { t } from '../i18n'
@@ -52,6 +53,8 @@ export interface AgentSource {
   /** 做出来的东西（本机网址、网页图片文档、这个任务的端口）；open 只交第几个，地址由服务重新查 */
   previews(sid: string): Promise<PreviewList>
   openPreview(sid: string, kind: 'url' | 'file', index: number): Promise<void>
+  /** 并行任务的冲突预警（只列有预警的任务） */
+  conflicts(): Promise<ConflictMap>
   delivery(sid: string, ci?: boolean): Promise<DeliveryCard>
   /** 验收：退回修改时服务那边接着开一轮，用 watch 接事件 */
   accept(sid: string, verdict: Verdict, note: string, comments: LineComment[]): Promise<AcceptanceEvent>
@@ -119,6 +122,7 @@ function desktop(api: NonNullable<typeof bridge>): AgentSource {
       const r = await api.agentOpenPreview(sid, kind, index)
       if (!r.ok) throw new Error(r.error ?? t('打不开这个。'))
     },
+    conflicts: async () => unwrap(await api.agentConflicts()),
     delivery: async (sid, ci = false) => unwrap(await api.agentDelivery(sid, ci)),
     accept: async (sid, verdict, note, comments) => unwrap(await api.agentAccept(sid, verdict, note, comments)),
     openGithub: async (url) => void unwrap(await api.agentOpenGithub(url)),
@@ -227,6 +231,7 @@ function web(): AgentSource {
       if (found.kind === 'url' && found.url) window.open(found.url, '_blank', 'noopener')
       else throw new Error(t('浏览器调试时打不开本机文件。'))
     },
+    conflicts: async () => cleanConflicts(await call('GET', '/agent/conflicts')),
     delivery: (sid, ci = false) => call('GET', `/agent/sessions/${encodeURIComponent(sid)}/delivery?ci=${ci}`),
     accept: (sid, verdict, note, comments) => call('POST', `/agent/sessions/${encodeURIComponent(sid)}/acceptance`, { verdict, note, comments }),
     openGithub: async (url) => void window.open(url, '_blank', 'noopener'),

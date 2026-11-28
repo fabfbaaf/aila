@@ -32,6 +32,7 @@ import type { ClaudeQuotaConfig, ProviderQuota, QuotaRecord } from '../shared/pr
 import type { McpPreviewItem, McpServerInfo } from '../shared/mcp'
 import type { AcceptanceEvent, DeliveryCard, LineComment, Verdict } from '../shared/delivery'
 import type { PreviewList, ResolvedPreview } from '../shared/preview'
+import { cleanConflicts, type ConflictMap } from '../shared/conflicts'
 import type { CatalogListing, Companion, ExtensionList, ExtensionPlan, ExtensionUpdate } from '../shared/extensions'
 import { tm } from './lang'
 import { taskWorkRoute, type TaskWorkRequest, type TaskWorkResponses } from '../shared/taskWork'
@@ -186,6 +187,12 @@ export class AgentRelay {
   /** 点了第几个：服务重新查出真地址 / 真路径 */
   resolvePreview(sid: string, kind: 'url' | 'file', index: number): Promise<AiResult<ResolvedPreview>> {
     return this.call('POST', `/agent/sessions/${encodeURIComponent(sid)}/previews/resolve`, { kind, index })
+  }
+
+  /** 并行任务的冲突预警：{任务编号: 预警}（只列有的） */
+  async conflicts(): Promise<AiResult<ConflictMap>> {
+    const r = await this.call<unknown>('GET', '/agent/conflicts', undefined, 30000)
+    return r.ok ? { ok: true, data: cleanConflicts(r.data) } : (r as AiResult<ConflictMap>)
   }
 
   delivery(sid: string, ci: boolean): Promise<AiResult<DeliveryCard>> {

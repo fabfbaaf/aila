@@ -43,6 +43,7 @@ import type { DiaryEntry, Work, WorkDetail } from '../shared/studio'
 import type { ReviewEntry } from '../shared/review'
 import type { AcceptanceEvent, DeliveryCard, LineComment, Verdict } from '../shared/delivery'
 import type { PreviewList } from '../shared/preview'
+import type { ConflictMap } from '../shared/conflicts'
 import type { AgentActivity, AgentBudgetEvent, AgentCommandList, AgentEngine, AgentEvent, AgentKind, AgentLedger, AgentMemoryNote, AgentMode, AgentSession, AgentSessionSummary, AgentUndoEvent, ComputerContext, EngineOption, LocalAgentInfo, ModelGroup, ModelUse, PairPick } from '../shared/agent'
 import type { ChunkSource, CodeGraph, LocatedError, OutlineItem, PendingFix, WorkbenchFocus } from '../shared/workbench'
 import type { AreaView, ChainView, Diagnosis, EndpointInfo, ExplainDepth, ExplainTarget, Explanation, FileDetail, FunctionDetail } from '../shared/understand'
@@ -241,6 +242,7 @@ const api = {
   agentPreviews: (sid: string): Promise<AiResult<PreviewList>> => ipcRenderer.invoke('agent:previews', sid),
   agentOpenPreview: (sid: string, kind: 'url' | 'file', index: number): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('agent:open-preview', sid, kind, index),
+  agentConflicts: (): Promise<AiResult<ConflictMap>> => ipcRenderer.invoke('agent:conflicts'),
   agentAccept: (sid: string, verdict: Verdict, note: string, comments: LineComment[]): Promise<AiResult<AcceptanceEvent>> =>
     ipcRenderer.invoke('agent:accept', sid, verdict, note, comments),
   /** 用系统浏览器打开交付卡上的 PR、CI 链接（只认 GitHub） */

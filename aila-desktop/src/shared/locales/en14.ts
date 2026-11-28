@@ -64,5 +64,9 @@ export const EN14: Record<string, string> = {
   "图片": "Image",
   "PDF": "PDF",
   "视频": "Video",
-  "文档": "Document"
+  "文档": "Document",
+  "{files} 等 {n} 个文件": "{files} and {n} files in all",
+  "你的代码里 {files} 在开分支以后变了：现在合并会被拦下": "{files} changed in your code since the branch was made: merging now will be blocked",
+  "和「{title}」都改了 {files}：先合并的那个会让另一个合不进来": "Both this and “{title}” changed {files}: whichever merges first will block the other",
+  "可能冲突": "May conflict"
 }

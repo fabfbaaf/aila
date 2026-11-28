@@ -46,6 +46,7 @@ from ..memory.episodes import coding_context, task_episode
 from ..memory.store import MemoryStore
 from ..tools.search import SearchProvider
 from . import preview as previewmod
+from .conflicts import ConflictWatch
 from .planning import (MAX_CONTINUES, PLAN_PROMPT, REDO_NOTE, RESTART_WHY, cut_off, plan_state, plan_title, plan_tools,
                        restart_text, resumed_after_restart, stage_edits, stage_message)
 from .loop import Agent, AgentConfig, Hooks
@@ -156,6 +157,11 @@ class Runtime:
         self.dispatch = Dispatch(self, bridge_url)
         # 每个项目任务一段自己的端口（preview.py），起开发服务器不和别的任务撞
         self.ports = previewmod.PortBook(data_dir / "ports.json")
+        # 并行任务的冲突预警（conflicts.py）：结果缓存一会儿；有任务做完一轮、合并、放弃分支就作废重算
+        self.conflicts = ConflictWatch(self.store)
+        self.watchers.append(
+            lambda _sid, e: self.conflicts.invalidate() if e.get("type") in ("turn_end", "merge", "branch_closed") else None
+        )
         self.taskwork = TaskWork(self)
 
     # ---------- 会话 ----------

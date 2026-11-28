@@ -1328,6 +1328,8 @@ function registerIpc(): void {
     if (fromAgent(e) && sidOk(sid)) agentRelay.watch(sid, Number.isInteger(after) ? (after as number) : -1)
   })
   ipcMain.handle('agent:interrupt', (e, sid: unknown) => (fromAgent(e) && sidOk(sid) ? agentRelay.interrupt(sid) : notAllowed))
+  // 并行任务的冲突预警：只读，主窗口才给
+  ipcMain.handle('agent:conflicts', (e) => (fromAgent(e) ? agentRelay.conflicts() : notAllowed))
   ipcMain.handle('agent:mode', (e, sid: unknown, mode: unknown) =>
     fromAgent(e) && sidOk(sid) && AGENT_MODES.includes(mode as AgentMode) ? agentRelay.setMode(sid, mode as AgentMode) : notAllowed
   )
