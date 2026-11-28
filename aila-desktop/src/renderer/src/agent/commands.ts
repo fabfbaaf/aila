@@ -8,7 +8,8 @@ import { localized } from '../i18n'
 export interface MenuItem {
   name: string
   description: string
-  source: 'builtin' | AgentCommand['source']
+  /** engine：本机 Agent（Codex、Claude Code）自己的命令，原样发给它 */
+  source: 'builtin' | AgentCommand['source'] | 'engine'
 }
 
 const BUILTIN: MenuItem[] = localized([
@@ -21,17 +22,29 @@ const BUILTIN: MenuItem[] = localized([
 /** 电脑任务不在项目里：没有审查、提交、PR */
 const PROJECT_ONLY = new Set(['review', 'commit', 'pr', 'pr-comments'])
 
-export const SOURCE_LABEL: Record<MenuItem['source'], string> = localized({ builtin: '内置', project: '项目', user: '我的' })
+export const SOURCE_LABEL: Record<MenuItem['source'], string> = localized({ builtin: '内置', project: '项目', user: '我的', engine: '它的' })
+/** 本机 Agent 做的任务：出方案、审查要直接跟它说（服务那边不接） */
+const NOT_FOR_ENGINE = new Set(['plan', 'review'])
 
 /**
  * 现在输入的是「/开头、还没打空格」时，列出名字对得上的命令（内置的在前）；否则空列表。
  * 电脑任务没有 /review、/commit、/pr
  */
-export function commandMenu(text: string, custom: AgentCommand[], computer = false, limit = 8): MenuItem[] {
+export function commandMenu(
+  text: string,
+  custom: AgentCommand[],
+  computer = false,
+  limit = 8,
+  engine: { name: string; description: string }[] | null = null
+): MenuItem[] {
   if (!text.startsWith('/') || text.startsWith('//') || /\s/.test(text)) return []
   const q = text.slice(1).toLowerCase()
-  const builtin = BUILTIN.filter((c) => !(computer && PROJECT_ONLY.has(c.name)))
-  const all: MenuItem[] = [...builtin, ...custom.map((c) => ({ name: c.name, description: c.description, source: c.source }))]
+  const builtin = BUILTIN.filter((c) => !(computer && PROJECT_ONLY.has(c.name)) && !(engine && NOT_FOR_ENGINE.has(c.name)))
+  const own: MenuItem[] = [...builtin, ...custom.map((c) => ({ name: c.name, description: c.description, source: c.source }))]
+  // 同名的听艾拉的（服务那边也是先认艾拉的命令），它的命令排在后面
+  const taken = new Set(own.map((c) => c.name.toLowerCase()))
+  const theirs: MenuItem[] = (engine ?? []).filter((c) => !taken.has(c.name.toLowerCase())).map((c) => ({ name: c.name, description: c.description, source: 'engine' }))
+  const all = [...own, ...theirs]
   return all.filter((c) => c.name.toLowerCase().startsWith(q)).slice(0, limit)
 }
 

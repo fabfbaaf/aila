@@ -68,5 +68,13 @@ export const EN14: Record<string, string> = {
   "{files} 等 {n} 个文件": "{files} and {n} files in all",
   "你的代码里 {files} 在开分支以后变了：现在合并会被拦下": "{files} changed in your code since the branch was made: merging now will be blocked",
   "和「{title}」都改了 {files}：先合并的那个会让另一个合不进来": "Both this and “{title}” changed {files}: whichever merges first will block the other",
-  "可能冲突": "May conflict"
+  "可能冲突": "May conflict",
+  "在想…": "Thinking…",
+  "想了什么": "What it thought",
+  "它建议的下一句": "Suggested next prompts",
+  "填进输入框，不直接发": "Fill the box without sending",
+  "用量": "Usage",
+  "{name} 报的：上下文 {context}": "Reported by {name}: context {context}",
+  "这个会话一共花了 {cost}": "This session has cost {cost} so far",
+  "它的": "Its own"
 }
