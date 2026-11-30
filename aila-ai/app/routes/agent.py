@@ -64,7 +64,7 @@ from ..runtime.mcp import McpError, parse_import
 from ..runtime.memory import MemoryError_
 from ..runtime.runner import Runtime, RuntimeError_
 from ..runtime.session import Event
-from ..i18n import localize, localize_event, localize_labels, localize_summary
+from ..i18n import localize, localize_agent, localize_event, localize_labels, localize_summary
 from ..sse import with_heartbeat
 
 router = APIRouter(prefix="/agent")
@@ -617,13 +617,13 @@ async def handoff(sid: str, req: Handoff, rt: Runtime = Depends(get_runtime)) ->
 async def models(use: Literal["chat", "task"] = "task", refresh: bool = False) -> list[dict]:
     """所有能选的模型，按账号分组（艾拉自己的、ChatGPT、Claude……）：输入框右下角选模型用。
     本机 Agent 的模型在后台问，loading 为真时过一会儿再来拿"""
-    return await get_catalog().groups(use, refresh)
+    return [localize_agent(g) for g in await get_catalog().groups(use, refresh)]
 
 
 @router.get("/local")
 async def local_agents(rt: Runtime = Depends(get_runtime)) -> list[dict]:
     """查询本机 Agent 的程序、登录状态和适配器。"""
-    return [a.to_dict() for a in await asyncio.to_thread(detect, rt.data_dir, include_profiles=True)]
+    return [localize_agent(a.to_dict()) for a in await asyncio.to_thread(detect, rt.data_dir, include_profiles=True)]
 
 
 @router.post("/local/install")
@@ -633,7 +633,7 @@ async def local_install(rt: Runtime = Depends(get_runtime)) -> dict:
         message = await install_adapters(rt.data_dir)
     except LocalAgentError as err:
         raise HTTPException(400, str(err)) from err
-    return {"message": message, "agents": [a.to_dict() for a in await asyncio.to_thread(detect, rt.data_dir, include_profiles=True)]}
+    return {"message": localize(message), "agents": [localize_agent(a.to_dict()) for a in await asyncio.to_thread(detect, rt.data_dir, include_profiles=True)]}
 
 
 @router.get("/local/{engine}/login")

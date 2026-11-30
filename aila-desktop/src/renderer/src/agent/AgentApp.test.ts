@@ -5,6 +5,7 @@ import type { AgentBudgetEvent, AgentEvent, AgentSession, AgentSessionSummary, M
 import type { AgentSource } from './source'
 import type { Transcript } from './fold'
 import AgentApp from './AgentApp.vue'
+import { lang } from '../i18n'
 
 const fixture = vi.hoisted(() => ({ source: {} as AgentSource }))
 vi.mock('./source', () => ({ createAgentSource: () => fixture.source }))
@@ -472,5 +473,22 @@ describe('电脑任务入口', () => {
     await settle()
     expect(viewText(byClass(root, 'stage-line'))).toContain('第 1/2 阶段：列出文件')
     expect(viewText(byClass(root, 'plan-card'))).toContain('做到第 1/2 阶段')
+  })
+})
+
+describe('换界面语言', () => {
+  it('服务端拼好的文字按新语言重新取：任务列表、打开着的任务', async () => {
+    await debug.open('s1')
+    await settle()
+    vi.mocked(fixture.source.get).mockClear()
+    vi.mocked(fixture.source.list).mockClear()
+    try {
+      lang.value = 'en'
+      await settle()
+      expect(fixture.source.get).toHaveBeenCalledWith('s1')
+      expect(fixture.source.list).toHaveBeenCalled()
+    } finally {
+      lang.value = 'zh'
+    }
   })
 })

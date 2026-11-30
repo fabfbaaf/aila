@@ -70,6 +70,18 @@ EXACT_FIELDS = {"tool": ("content",)}
 RESULT_HEADS = {"待办清单已更新：\n": "To-do list updated:\n"}
 
 
+def localize_agent(agent: dict) -> dict:
+    """本机 Agent 的状态（不能用的原因、怎么办）按现在的语言（返回新的）：设置 → 编程、选模型时看的"""
+    if current_language() != "en":
+        return agent
+    out = dict(agent)
+    if isinstance(out.get("problem"), str):
+        out["problem"] = localize(out["problem"], "en")
+    if isinstance(out.get("hints"), list):
+        out["hints"] = [localize(h, "en") if isinstance(h, str) else h for h in out["hints"]]
+    return out
+
+
 def localize_summary(summary: dict) -> dict:
     """会话摘要（列表、看板）里等你同意的那个操作说明按现在的语言（返回新的）"""
     pending = summary.get("pending")

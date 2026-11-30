@@ -73,4 +73,6 @@ export const EN15: Record<string, string> = {
   "选文件夹": "Choose folder",
   "Codex 第二账号": "Codex second account",
   "Claude Code 第二账号": "Claude Code second account",
+  "找不到 AI 服务或 Python。在 aila-ai 里运行 py -3.12 -m venv .venv，再用 .venv\\Scripts\\pip install -r requirements.txt 安装依赖。也可以设置 AILA_AI_PYTHON 和 AILA_AI_DIR。": "Can't find the AI service or Python. In aila-ai, run py -3.12 -m venv .venv, then .venv\\Scripts\\pip install -r requirements.txt to install the dependencies. You can also set AILA_AI_PYTHON and AILA_AI_DIR.",
+  "还没下载语音模型（或者模型文件不全）：去设置 → 语音点「下载语音模型」。": "The voice models aren't downloaded yet (or some files are missing). Go to Settings → Voice and click \"Download voice models\".",
 }

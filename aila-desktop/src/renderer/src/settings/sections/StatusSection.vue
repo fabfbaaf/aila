@@ -193,7 +193,7 @@ onDeactivated(() => { ++activation; unsubscribe?.(); clearInterval(logTimer) })
         <span class="label">{{ NAMES[key] ? t(NAMES[key]) : key }}</span>
         <span>
           <span class="tag" :class="describe(state).cls">{{ describe(state).text }}</span>
-          <span v-if="describe(state).cls === 'warn'" class="hint">{{ state }}</span>
+          <span v-if="describe(state).cls === 'warn'" class="hint">{{ t(state) }}</span>
         </span>
       </div>
     </template>
