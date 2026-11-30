@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classify, clipboardMessage, fileMessage, isSecretName, MAX_CONTENT, MAX_FILE_BYTES, mentionsClipboard, redact } from './drop'
+import { attachMessage, classify, clipboardMessage, fileMessage, isSecretName, MAX_ATTACH_TOTAL, MAX_CONTENT, MAX_FILE_BYTES, mentionNote, mentionQuery, mentionsClipboard, ocrBlock, redact } from './drop'
 
 const bytes = (s: string): Uint8Array => new TextEncoder().encode(s)
 
@@ -46,5 +46,51 @@ describe('剪贴板', () => {
   it('打码不动路径和网址', () => {
     expect(redact('File "C:/work/shop/app/cart_service_implementation.py", line 3')).toContain('cart_service_implementation.py')
     expect(redact('https://example.com/a/b')).toBe('https://example.com/a/b')
+  })
+})
+
+describe('主窗口对话框里塞进来的东西', () => {
+  it('拖进来的文件：带上内容，密钥打码；没说话就用默认的一句', () => {
+    const one = attachMessage('', [{ name: 'cart.py', content: 'key = "sk-abcdefghijklmnop1234"' }])
+    expect(one).toContain('帮我看看这个文件「cart.py」')
+    expect(one).toContain('sk-***')
+    expect(one).not.toContain('abcdefghijklmnop')
+    const two = attachMessage('这两个哪里不一样', [
+      { name: 'a.txt', content: 'x'.repeat(10_000) },
+      { name: 'b.txt', content: 'y' }
+    ])
+    expect(two.startsWith('这两个哪里不一样')).toBe(true)
+    expect(two).toContain('文件「a.txt」（太长了，只给了前')
+    expect(two).toContain('文件「b.txt」：')
+    expect(two.length).toBeLessThan(MAX_ATTACH_TOTAL + 200)
+  })
+
+  it('截图里认出来的字：打码，放进代码块', () => {
+    const block = ocrBlock('  Traceback: Authorization: Bearer abc.def  ')
+    expect(block.startsWith('（截图里的字，本机认出来的）')).toBe(true)
+    expect(block).toContain('```')
+    expect(block).not.toContain('abc.def')
+    expect(ocrBlock('z'.repeat(MAX_CONTENT + 10))).toContain(`太长只留了前 ${MAX_CONTENT} 字`)
+  })
+
+  it('@ 引用：只加真的还在话里的，重复的只加一次', () => {
+    const mentions = [
+      { kind: 'project' as const, name: 'shop', ref: 'C:/work/shop' },
+      { kind: 'task' as const, name: '修购物车', ref: 's1' },
+      { kind: 'project' as const, name: 'shop', ref: 'C:/work/shop' },
+      { kind: 'project' as const, name: 'blog', ref: 'C:/work/blog' }
+    ]
+    expect(mentionNote('看看 @shop 和 @修购物车 进度', mentions)).toBe(
+      '看看 @shop 和 @修购物车 进度\n\n（引用：项目「shop」（C:/work/shop）；任务「修购物车」（编号 s1，用 task_status 看进度））'
+    )
+    expect(mentionNote('没有引用', mentions)).toBe('没有引用')
+  })
+
+  it('光标前正在打 @：开头或空格后面才算，邮箱不算', () => {
+    expect(mentionQuery('@')).toBe('')
+    expect(mentionQuery('看看 @sh')).toBe('sh')
+    expect(mentionQuery('发给 a@b')).toBeNull()
+    expect(mentionQuery('@shop 好了 ')).toBeNull()
+    expect(mentionQuery('没有')).toBeNull()
   })
 })

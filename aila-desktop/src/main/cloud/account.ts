@@ -227,6 +227,14 @@ export class Account {
     this.notify()
   }
 
+  /** 删一句对话（重说一遍、改了再发）：本机先删，同步时告诉云端 */
+  removeMessage(id: string): void {
+    if (this.history.remove(id)) {
+      this.engine?.localChanged()
+      this.notify()
+    }
+  }
+
   putSetting(key: string, value: unknown): void {
     this.engine?.putSetting(key, value)
   }

@@ -15,7 +15,7 @@ export interface SocketLike {
 }
 
 export interface SyncDeps {
-  api: Pick<CloudApi, 'sync' | 'upload' | 'putSetting' | 'putMemory' | 'deleteMemory' | 'accessToken' | 'wsUrl'>
+  api: Pick<CloudApi, 'sync' | 'upload' | 'deleteMessage' | 'putSetting' | 'putMemory' | 'deleteMemory' | 'accessToken' | 'wsUrl'>
   store: HistoryStore
   memories?: MemoryStore
   getLastSeq(): number
@@ -153,6 +153,17 @@ export class SyncEngine {
         }
       }
       pending = this.deps.store.unsynced()
+    }
+    // 本机删掉的几句：一条一条告诉云端（不多：只有重说、改了再发时才有）
+    for (const m of this.deps.store.pendingDeletes()) {
+      if (!this.running) break
+      try {
+        const res = await this.deps.api.deleteMessage(m.id)
+        this.deps.store.markDeleted(m.id, res.seq)
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) this.deps.store.markDeleted(m.id, -1) // 云端没有这句：不用再删
+        else throw err
+      }
     }
   }
 

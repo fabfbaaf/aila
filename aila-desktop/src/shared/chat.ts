@@ -1,5 +1,6 @@
 // 主进程和渲染层共用：对话消息、AI 服务推过来的事件，以及 SSE 解析
 
+import { cleanSteps, type ChatStep } from './steps'
 import type { Spot } from './move'
 
 export type Emotion = 'happy' | 'sad' | 'surprised' | 'relaxed' | 'neutral'
@@ -42,6 +43,8 @@ export interface LiveReply {
   error: string
   /** 正在等你回答的确认（没有是 null） */
   ask: ConfirmAsk | null
+  /** 这次回答到现在做了哪几步（查了什么、读了哪些网页） */
+  steps?: ChatStep[]
 }
 
 const LIVE_PHASES = new Set(['waiting', 'streaming', 'done', 'error'])
@@ -56,7 +59,7 @@ export function cleanLive(raw: unknown): LiveReply | null {
   const ask = a && typeof a === 'object' && typeof a.id === 'string' && a.id
     ? { id: str(a.id, 64), skill: str(a.skill, 40), action: str(a.action, 200), detail: str(a.detail, 4000) }
     : null
-  return { phase: r.phase as LiveReply['phase'], text: str(r.text, 60_000), status: str(r.status, 200), error: str(r.error, 500), ask }
+  return { phase: r.phase as LiveReply['phase'], text: str(r.text, 60_000), status: str(r.status, 200), error: str(r.error, 500), ask, ...(Array.isArray(r.steps) && r.steps.length ? { steps: cleanSteps(r.steps) } : {}) }
 }
 
 export type ChatEvent =
@@ -68,6 +71,8 @@ export type ChatEvent =
   | { type: 'move'; spot: Spot }
   /** 她在用工具（搜索、读网页），text 是给用户看的进度，比如「正在搜索「xxx」」 */
   | { type: 'status'; text: string }
+  /** 一个工具做完了：做了什么、相关的网址（对话页上能展开看） */
+  | { type: 'step'; name: string; label: string; links: string[] }
   /** 会改东西的操作（打开网页、发消息……）：回复暂停，等用户回答（POST /chat/confirm） */
   | ({ type: 'confirm' } & ConfirmAsk)
   | { type: 'confirm_end'; id: string; result: ConfirmResult }

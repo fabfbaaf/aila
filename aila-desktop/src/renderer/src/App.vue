@@ -793,6 +793,8 @@ async function connectHistory(): Promise<void> {
   const api = bridge
   conversation.restore(await api.historyLoad())
   conversation.onCommit = (m) => api.historyAppend(m)
+  conversation.onRemove = (id) => api.historyRemove(id)
+  conversation.onSteps = (id, steps) => api.historySteps(id, steps)
   subscriptions.push(
     api.onHistoryRemote((changes) => {
       conversation.applyRemote(changes)
@@ -1033,7 +1035,10 @@ onMounted(async () => {
       bridge.onChatAnswer((id, approved) => {
         if (convAsk.value?.id === id) conversation.answer(approved)
       }),
-      bridge.onChatStop(() => conversation.interrupt())
+      bridge.onChatStop(() => conversation.interrupt()),
+      // 主窗口对话页：重说一遍、改一下再发（正在说的时候不理）
+      bridge.onChatRedo(() => void conversation.regenerate()),
+      bridge.onChatEdit((text) => void conversation.editLast(text))
     )
     subscriptions.push(
       bridge.onEntrance(({ phase, first, quiet }) => {

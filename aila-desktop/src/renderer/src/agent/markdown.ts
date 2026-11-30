@@ -3,6 +3,7 @@
  * 大模型的回复（可能被网页内容带偏）里就算有 HTML 也只会原样显示，不会被执行。
  *
  * 支持：代码块（```）、行内代码、标题、粗体、斜体、列表、引用、链接（只显示文字和地址，不能点）
+ * copyLabel：给了就在每个代码块里放一个固定的「复制」按钮（class="code-copy"，点了复制这块代码由页面自己处理）
  */
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
@@ -25,7 +26,7 @@ function inline(text: string): string {
   return out.replace(/\u0000(\d+)\u0000/g, (_, i: string) => `<code>${codes[Number(i)]}</code>`)
 }
 
-export function renderMarkdown(src: string): string {
+export function renderMarkdown(src: string, copyLabel = ''): string {
   const out: string[] = []
   const lines = src.replace(/\r\n/g, '\n').split('\n')
   let para: string[] = []
@@ -59,7 +60,8 @@ export function renderMarkdown(src: string): string {
       i++
       while (i < lines.length && !lines[i].trimStart().startsWith(fence[1])) body.push(lines[i++])
       const lang = fence[2] ? ` data-lang="${escapeHtml(fence[2])}"` : ''
-      out.push(`<pre${lang}><code>${escapeHtml(body.join('\n'))}</code></pre>`)
+      const copy = copyLabel ? `<button type="button" class="code-copy">${escapeHtml(copyLabel)}</button>` : ''
+      out.push(`<pre${lang}>${copy}<code>${escapeHtml(body.join('\n'))}</code></pre>`)
       continue
     }
     if (!line.trim()) {

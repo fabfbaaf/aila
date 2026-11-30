@@ -62,6 +62,7 @@ import {
   getAgendaToday,
   getAgendaUpcoming,
   getPhoneRemote,
+  ocrImage,
   testAgenda,
   listSchedules,
   addSchedule,
@@ -88,7 +89,7 @@ import { discoveries } from './discoveries'
 import type { ProjectEvidenceQuery } from '../shared/evidence'
 import { cleanDiscoveryRule, DISCOVERY_SOURCES, isDiscoveryId, isDiscoverySource } from '../shared/discoveries'
 import { Drops } from './drops'
-import { DOCUMENT_EXTENSIONS } from '../shared/drop'
+import { DOCUMENT_EXTENSIONS, isOfficeName } from '../shared/drop'
 import type { DesktopPrefs } from '../shared/desktop'
 import { AgentRelay } from './agent'
 import { openLoginWindow } from './login'
@@ -110,6 +111,8 @@ import { registerDeliveryIpc } from './deliveryIpc'
 import { registerPreviewIpc } from './previewIpc'
 import { openPreview, previewAllows } from './previewWindow'
 import { RemoteWatch, WaitingWatch } from './waitingWatch'
+import { StepStore } from './chatSteps'
+import { isPublicLink } from '../shared/steps'
 import { registerAgentScreenshotIpc } from './agentScreenshotIpc'
 import { registerAgentCreateIpc } from './agentCreateIpc'
 import type { TaskWorkRequest } from '../shared/taskWork'
@@ -1084,7 +1087,28 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('history:load', () => account?.history.visible() ?? [])
+  // 她每句回答做了什么（查了什么、读了哪些网页）：角色窗口记，主窗口的对话页读；点链接时这里查出地址再开
+  const chatSteps = new StepStore(join(app.getPath('userData'), 'chat-steps.json'))
+  ipcMain.on('history:steps', (e, id: unknown, steps: unknown) => {
+    if (!win || e.sender !== win.webContents || typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) return
+    if (chatSteps.set(id, steps)) mainWin?.webContents.send('history:changed')
+  })
+  ipcMain.handle('history:steps-load', (e) => (e.sender === mainWin?.webContents ? chatSteps.all() : {}))
+  ipcMain.handle('chat:open-link', async (e, id: unknown, step: unknown, index: unknown) => {
+    if (e.sender !== mainWin?.webContents || typeof id !== 'string' || !Number.isInteger(step) || !Number.isInteger(index)) return false
+    const url = chatSteps.link(id, step as number, index as number)
+    if (!isPublicLink(url)) return false
+    await shell.openExternal(url)
+    return true
+  })
+  app.on('before-quit', () => chatSteps.saveNow())
   ipcMain.handle('bond:get', () => account?.bond() ?? null)
+  // 从对话记录里删一句（重说一遍、改了再发）：只认角色窗口（对话在她那里跑），别的设备同步时也删
+  ipcMain.on('history:remove', (e, id: unknown) => {
+    if (!win || e.sender !== win.webContents || typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) return
+    account?.removeMessage(id)
+    mainWin?.webContents.send('history:changed')
+  })
   ipcMain.on('history:append', (_e, m: unknown) => {
     if (isStoredMessage(m)) {
       account?.append({ id: m.id, role: m.role, content: m.content, createdAt: m.createdAt })
@@ -1234,6 +1258,14 @@ function registerIpc(): void {
   })
   ipcMain.on('chat:stop', (e) => {
     if (e.sender === mainWin?.webContents) win?.webContents.send('chat:stop')
+  })
+  // 主窗口对话页的「重说一遍」「改一下再发」：只认主窗口，交给角色窗口（对话在她那里跑）
+  ipcMain.on('chat:redo', (e) => {
+    if (e.sender === mainWin?.webContents) win?.webContents.send('chat:redo')
+  })
+  ipcMain.on('chat:edit', (e, text: unknown) => {
+    if (e.sender !== mainWin?.webContents || typeof text !== 'string' || !text.trim()) return
+    win?.webContents.send('chat:edit', text.slice(0, 8000))
   })
   // 编程 Agent：只认主窗口发来的（角色窗口不能替你开会话、点「可以」）
   const fromAgent = (e: { sender: Electron.WebContents }): boolean => !!mainWin && e.sender === mainWin.webContents
@@ -1737,6 +1769,26 @@ function registerIpc(): void {
     return drops.inspect(paths.filter((p): p is string => typeof p === 'string' && p.length > 0 && p.length <= 1000))
   })
   ipcMain.handle('drop:read', (e, path: unknown) => (fromCharacter(e) && typeof path === 'string' ? drops.read(path) : null))
+  // 主窗口对话框里拖进来的文件：和拖到她身上一样检查（密钥文件不看、二进制不看）；只读刚才检查过、能看的那几个
+  const attachable = new Set<string>()
+  ipcMain.handle('chat:attach-inspect', (e, paths: unknown) => {
+    if (!fromMainWindow(e) || !Array.isArray(paths)) return []
+    const infos = drops.inspect(paths.filter((p): p is string => typeof p === 'string' && p.length > 0 && p.length <= 1000).slice(0, 5))
+    for (const d of infos) if (d.kind === 'text' || d.kind === 'office') attachable.add(d.path)
+    return infos
+  })
+  ipcMain.handle('chat:attach-read', async (e, path: unknown) => {
+    if (!fromMainWindow(e) || typeof path !== 'string' || !attachable.has(path)) return null
+    if (!isOfficeName(path)) return drops.read(path)
+    const data = drops.readOffice(path)
+    const r = data ? await previewOffice(AI_URL, basename(path), data) : null
+    return r?.ok && r.data ? r.data.text : null
+  })
+  // 粘贴进对话框的截图：在本机认字（AI 服务的 /chat/ocr），只认主窗口
+  ipcMain.handle('chat:ocr', (e, image: unknown) => {
+    if (!fromMainWindow(e) || typeof image !== 'string' || image.length > 12_000_000) return { ok: false, error: tm('截图太大了') }
+    return ocrImage(AI_URL, image)
+  })
   ipcMain.handle('drop:read-office', (e, path: unknown) => {
     if (!fromCharacter(e) || typeof path !== 'string') return null
     const data = drops.readOffice(path)

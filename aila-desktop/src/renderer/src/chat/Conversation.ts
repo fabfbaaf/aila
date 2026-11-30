@@ -1,4 +1,5 @@
 /** 对话全文用于记录，口播片段和标签走原有的语音、打字队列。 */
+import { isPublicLink, MAX_LINKS, MAX_STEPS, type ChatStep } from '../../../shared/steps'
 import type { ChatErrorCode, ChatEvent, ChatMessage, ConfirmAsk, Emotion, Gesture, LiveReply } from '../../../shared/chat'
 import type { RemoteChanges, StoredMessage } from '../../../shared/cloud'
 import type { Mouth } from '../avatar/types'
@@ -60,12 +61,16 @@ const LONG_STOPS = '。！？!?…'
 const SHORT_STOPS = '，、,；;：:'
 /** 出声时提前合成几句：播当前句时下一句已经在合成 */
 const PREFETCH = 2
-/** 本地只保留最近这么多条（也是发给服务端的上限） */
-const MAX_HISTORY = 40
-/** 超过上限时一次丢掉这么多条：开头隔好几轮才变一次，大模型的前缀缓存才能命中 */
-const HISTORY_CHUNK = 10
+/**
+ * 发给 AI 服务的最多这么多条。服务那边自己再按它的窗口（AILA_MAX_HISTORY，默认 40 句）裁：
+ * 滑出窗口的那段它在后台写成摘要存进记忆库，以后每次带上，聊了一下午她还记得上午说的事。
+ * 以前这里也裁到 40，服务那边永远看不到滑出去的话，摘要一次都没触发过。
+ */
+const MAX_HISTORY = 160
+/** 超过上限时一次丢掉这么多条（服务那边已经摘要过了）：开头隔好几轮才变一次，请求不会每轮都变 */
+const HISTORY_CHUNK = 40
 
-/** 对话记录太长时从前面一次丢一批（不是每次丢一条），见 aila-ai routes/chat.py 的 build_messages */
+/** 对话记录太长时从前面一次丢一批（不是每次丢一条）；真正发给大模型的窗口见 aila-ai routes/chat.py 的 build_messages */
 export function trimHistory<T>(list: T[], max = MAX_HISTORY, chunk = HISTORY_CHUNK): T[] {
   return list.length > max ? list.slice(-(max - chunk)) : list
 }
@@ -93,6 +98,10 @@ export class Conversation {
   onMove: (spot: Spot) => void = () => {}
   /** 正在说的这句回复有进展（主窗口的对话页实时显示）：等第一个字、收到字、在查东西、要你确认、说完、出错 */
   onLive: (reply: LiveReply) => void = () => {}
+  /** 从对话记录里删掉一句（重说一遍、改了再发）：交给主进程删、同步 */
+  onRemove: (id: string) => void = () => {}
+  /** 她这句回答做了哪几步（查了什么、读了哪些网页）：跟着这句回答记下来 */
+  onSteps: (id: string, steps: ChatStep[]) => void = () => {}
 
   /** 对话记录：带 id 和时间，方便本地保存、多设备合并 */
   private history: StoredMessage[] = []
@@ -126,6 +135,8 @@ export class Conversation {
   private endedAsks = new Set<string>()
   private livePhase: LiveReply['phase'] = 'done'
   private liveStatus = ''
+  /** 这次回答做了哪几步 */
+  private steps: ChatStep[] = []
 
   // 只打字
   private queue: Item[] = []
@@ -221,9 +232,40 @@ export class Conversation {
   send(text: string, heard = false): void {
     this.begin(false)
     this.record('user', text)
+    this.startReply(heard ? text : null)
+  }
+
+  /**
+   * 让她把上一次的回答重说一遍：删掉她上一次的回答，拿同样的上文再问一次。
+   * 正在说、最后一句不是她的回答（或者前面不是你说的话）时什么都不做
+   */
+  regenerate(): boolean {
+    if (this.replying) return false
+    const n = this.history.length
+    const last = this.history[n - 1]
+    if (!last || last.role !== 'assistant' || this.history[n - 2]?.role !== 'user') return false
+    this.history.pop()
+    this.onRemove(last.id)
+    this.begin(false)
+    this.startReply(null)
+    return true
+  }
+
+  /** 改一下你上一句再发：删掉你上一句和她后面的回答，发改过的这句 */
+  editLast(text: string): boolean {
+    if (this.replying || !text.trim()) return false
+    const i = this.history.map((m) => m.role).lastIndexOf('user')
+    if (i < 0) return false
+    for (const m of this.history.splice(i)) this.onRemove(m.id)
+    this.send(text)
+    return true
+  }
+
+  /** heardText：听来的那句（气泡里先复述），null 就只显示「……」 */
+  private startReply(heardText: string | null): void {
     this.receiving = true
     this.behavior.setThinking(true)
-    this.onBubble(heard ? `「${text}」\n……` : '……', null)
+    this.onBubble(heardText !== null ? `「${heardText}」\n……` : '……', null)
     // 复制一份普通对象，跨进程传输不能带 Vue 的响应式代理
     const snapshot = this.history.map((m) => ({ role: m.role, content: m.content }))
     this.stream = this.transport.start(snapshot, (ev) => this.onEvent(ev))
@@ -417,6 +459,7 @@ export class Conversation {
     this.budget = 0
     this.spokeYet = false
     this.endedAsks.clear()
+    this.steps = []
     this.replying = true
     this.voiced = this.voice?.enabled ?? false
     this.behavior.attend()
@@ -558,6 +601,12 @@ export class Conversation {
         }
         break
       }
+      case 'step':
+        if (this.steps.length < MAX_STEPS && ev.label) {
+          this.steps.push({ label: ev.label, links: (ev.links ?? []).filter(isPublicLink).slice(0, MAX_LINKS) })
+          this.emitLive()
+        }
+        break
       case 'confirm_end':
         // 回答过了，或者等太久 AI 服务那边放弃了
         this.endedAsks.add(ev.id)
@@ -585,7 +634,7 @@ export class Conversation {
   private emitLive(phase?: LiveReply['phase'], error = ''): void {
     if (this.announcing) return
     if (phase) this.livePhase = phase
-    this.onLive({ phase: this.livePhase, text: this.fullText, status: this.liveStatus, error, ask: this.ask })
+    this.onLive({ phase: this.livePhase, text: this.fullText, status: this.liveStatus, error, ask: this.ask, steps: this.steps.map((s) => ({ ...s, links: [...s.links] })) })
   }
 
   private stopAll(): void {
@@ -608,14 +657,16 @@ export class Conversation {
     const content = full || this.receivedDone ? this.transcript : this.delivered
     if (this.committed || !content || this.announcing) return
     this.committed = true
-    this.record('assistant', content)
+    const m = this.record('assistant', content)
+    if (this.steps.length) this.onSteps(m.id, this.steps.map((s) => ({ label: s.label, links: [...s.links] })))
   }
 
-  private record(role: StoredMessage['role'], content: string): void {
+  private record(role: StoredMessage['role'], content: string): StoredMessage {
     const m: StoredMessage = { id: crypto.randomUUID(), role, content, createdAt: new Date().toISOString() }
     this.history.push(m)
     this.history = trimHistory(this.history)
     this.onCommit(m)
+    return m
   }
 
   private finish(): void {
