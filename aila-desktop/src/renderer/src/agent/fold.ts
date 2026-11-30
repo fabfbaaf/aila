@@ -263,6 +263,8 @@ export class Transcript {
           this.items.push({ kind: 'user', key: this.key(), text: String(e.title ?? t('退回修改')), tag: 'command', detail: String(e.text ?? '') })
         else if (Array.isArray(e.handback)) // 派出去的活交回来：代码整理的报告，叫醒主模型汇总
           this.items.push({ kind: 'user', key: this.key(), text: String(e.title ?? t('派出去的活交回来了')), tag: 'command', detail: String(e.text ?? '') })
+        else if (e.revision_from || e.pair_failure)
+          this.items.push({ kind: 'user', key: this.key(), text: e.revision_from ? t('主任务退回修改') : t('联合验收未通过'), tag: 'command', detail: String(e.text ?? '') })
         else if (typeof e.command === 'string')
           this.items.push({ kind: 'user', key: this.key(), text: String(e.title ?? `/${e.command}`), tag: 'command', detail: String(e.text ?? '') })
         else this.items.push({ kind: 'user', key: this.key(), text: String(e.text ?? '') })

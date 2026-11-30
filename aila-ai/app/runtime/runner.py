@@ -653,10 +653,10 @@ class Runtime:
         self._begin(sid, agent, request, extra)
         return stream
 
-    def start(self, sid: str, text: str, *, plan: bool = False) -> None:
+    def start(self, sid: str, text: str, *, plan: bool = False, extra: dict | None = None) -> None:
         """开始一轮，不订阅（从对话、屏幕上的报错、星图交过来的任务：工作窗口打开后自己接上）"""
-        agent, request, extra = self._ready(sid, text, plan=plan)
-        self._begin(sid, agent, request, extra)
+        agent, request, metadata = self._ready(sid, text, plan=plan)
+        self._begin(sid, agent, request, {**metadata, **(extra or {})})
 
     def _ready(self, sid: str, text: str, review: bool = False, plan: bool = False) -> tuple[Agent, str, dict]:
         agent = self.agent(sid)
@@ -825,6 +825,10 @@ class Runtime:
                 events = self._read_only(sid, agent, events)
             self._tasks[sid] = asyncio.create_task(self._drive(sid, events))
             return
+        if "revise_work" not in agent.tools.tools and self.dispatch.active_pair(agent.session):
+            # 任务开始后才在协作卡确认成员时，下一轮补上返工和联合验收工具。
+            for tool in self.dispatch.planning_tools(sid):
+                agent.tools.tools.setdefault(tool.name, tool)
         agent.model = self._model_for(extra)  # 设置里换了模型或密钥：从这一轮起用新的
         events = agent.turn(text.strip(), extra)
         if coordinating:
