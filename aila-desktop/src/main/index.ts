@@ -110,7 +110,7 @@ import { registerAgentBudgetIpc } from './agentBudgetIpc'
 import { registerDeliveryIpc } from './deliveryIpc'
 import { registerPreviewIpc } from './previewIpc'
 import { openPreview, previewAllows } from './previewWindow'
-import { RemoteWatch, WaitingWatch } from './waitingWatch'
+import { RemoteWatch, WaitingWatch, shouldNotify, waitingNotice, type WaitingTask } from './waitingWatch'
 import { StepStore } from './chatSteps'
 import { isPublicLink } from '../shared/steps'
 import { registerAgentScreenshotIpc } from './agentScreenshotIpc'
@@ -238,6 +238,8 @@ const agentRelay = new AgentRelay(AI_URL, {
     characterEvent({ kind: 'agent', progress })
     // 要你确认、窗口又不在前面：任务栏图标闪一闪（点开窗口就不闪了）
     if (progress.kind === 'confirm' && mainWin && !mainWin.isFocused()) mainWin.flashFrame(true)
+    // 马上问一轮谁在等你：她藏着、窗口也不在前面时发系统通知（不用等下一次 15 秒）
+    if (progress.kind === 'confirm') void waitingWatch?.tick()
   },
   // 她在哪个文件上干活：星图里读的星球闪一下、改过的变绿
   activity: (a) => mainWin?.webContents.send('workbench:activity', a),
@@ -249,6 +251,28 @@ const agentRelay = new AgentRelay(AI_URL, {
     mainWin?.webContents.send('workbench:pending-fix', pendingFix)
   }
 })
+/** 「谁在等你」：几个任务等你确认、看计划（她身上、托盘上显示；她藏着时发系统通知） */
+let waitingWatch: WaitingWatch | null = null
+let waitingCount = 0
+/** 发出去的通知留着引用：被回收了点它就没反应 */
+const notices = new Set<Notification>()
+
+/** 新出现的等待：主窗口不在前面、她在桌面上也提醒不了你（藏着、免打扰、全屏）时，发一条系统通知，点开就是那个任务 */
+function notifyWaiting(tasks: WaitingTask[]): void {
+  if (!Notification.isSupported()) return
+  const presence = desktop?.presence
+  const characterCanTalk = !!win && win.isVisible() && (presence?.visible ?? true) && !(presence?.quiet ?? false)
+  const mainFocused = !!mainWin && !mainWin.isDestroyed() && mainWin.isVisible() && mainWin.isFocused()
+  if (!shouldNotify({ mainFocused, characterCanTalk })) return
+  const { title, body } = waitingNotice(tasks, tm)
+  const n = new Notification({ title, body })
+  notices.add(n)
+  n.on('click', () => (tasks.length === 1 ? openAgent(tasks[0].id) : openMain({ page: 'tasks' })))
+  n.on('close', () => notices.delete(n))
+  n.show()
+  mainLog.write(`任务在等你、她和主窗口都提醒不了：发了系统通知（${tasks.map((t) => `${t.id} ${t.waiting}`).join('，')}）`)
+}
+
 /** 打开星图时要定位的报错：页面加载好以后来取 */
 let workbenchFocus: WorkbenchFocus | null = null
 /** 角色窗口里正等用户点头的代码修改（星图里显示出来，双手合十可以确认） */
@@ -1887,9 +1911,14 @@ function updateTray(): void {
   if (!tray) return
   const dnd = desktop?.dnd ?? false
   const shown = desktop?.prefs.showCharacter ?? true
-  tray.setToolTip(!shown ? tm('艾拉（不在桌面上）') : dnd ? tm('艾拉（免打扰中）') : tm('艾拉'))
+  const state = !shown ? tm('艾拉（不在桌面上）') : dnd ? tm('艾拉（免打扰中）') : tm('艾拉')
+  // 有任务在等你：托盘的提示和菜单第一行写着（她藏着、主窗口关着也看得到）
+  tray.setToolTip(waitingCount ? `${state} · ${tm('{n} 个任务在等你', { n: waitingCount })}` : state)
   tray.setContextMenu(
     Menu.buildFromTemplate([
+      ...(waitingCount
+        ? [{ label: tm('{n} 个任务在等你', { n: waitingCount }), click: () => openMain({ page: 'tasks' }) }, { type: 'separator' as const }]
+        : []),
       { label: tm('打开艾拉'), click: () => openMain({ page: 'tasks' }) },
       // 不显示她的时候也能说话：临时叫出来，对话框关了再藏回去
       { label: tm('和她说话'), accelerator: CHAT_SHORTCUT, click: openChat },
@@ -1972,12 +2001,21 @@ app.whenReady().then(() => {
   createTray()
   desktop.start()
   // 「谁在等你」：几个任务等你确认，显示在她身上（主窗口没开也知道）
-  const waitingWatch = new WaitingWatch(() => agentRelay.list(), (n) => win?.webContents.send('agent:waiting', n))
+  const watch = new WaitingWatch(
+    () => agentRelay.list(),
+    (n) => {
+      win?.webContents.send('agent:waiting', n)
+      waitingCount = n
+      updateTray()
+    },
+    notifyWaiting
+  )
+  waitingWatch = watch
   win?.webContents.on('did-finish-load', () => {
-    waitingWatch.reset()
-    void waitingWatch.tick()
+    watch.reset()
+    void watch.tick()
   })
-  waitingWatch.start()
+  watch.start()
   // 手机远程操作（聊天里管任务、截屏）：她身上显示一会儿，你知道有人在用手机动这台电脑
   const remoteWatch = new RemoteWatch(() => getPhoneRemote(AI_URL), (text) => win?.webContents.send('phone:remote', text))
   win?.webContents.on('did-finish-load', () => {
