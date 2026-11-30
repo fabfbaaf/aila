@@ -10,12 +10,15 @@
  * - 每句话能复制；她最后一次的回答能「重说一遍」，你最后一句能「改一下再发」（都交给她那边去做：
  *   删掉记录里原来的那几句、拿同样的上文再问，见 chat/Conversation.ts 的 regenerate / editLast）；代码块一键复制
  * - 她每句回答下面能展开看做了哪几步（查了什么、读了哪些网页）；链接只交「第几句、第几步、第几个」，主进程查出地址再开
+ * - 往对话里塞东西：拖文件进来（和拖到她身上一样检查：密钥文件、二进制不看，Excel / PPT 先转成文字，内容打码）、
+ *   粘贴截图（本机认出里面的字，填进输入框你看过再发，图不发给大模型）、打「@」引用项目或任务（句末加一段引用，她自己去查）
  */
 import { t, lang, dateText } from '../i18n'
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { LiveReply } from '../../../shared/chat'
 import { shortLink, type ChatStep } from '../../../shared/steps'
 import type { StoredMessage } from '../../../shared/cloud'
+import { attachMessage, mentionNote, mentionQuery, ocrBlock, type DropInfo, type Mention } from '../../../shared/drop'
 import { renderMarkdown } from '../agent/markdown'
 import { bridge } from '../platform/bridge'
 import { cleanText, groupHistory, timeOf } from './historyView'
@@ -74,9 +77,28 @@ async function toBottom(): Promise<void> {
   if (el) el.scrollTop = el.scrollHeight
 }
 
-function send(): void {
-  const text = draft.value.trim()
-  if (!text || !bridge) return
+async function send(): Promise<void> {
+  if (!bridge || sending.value) return
+  let text = draft.value.trim()
+  if (!text && !attachments.value.length) return
+  if (attachments.value.length) {
+    sending.value = true
+    const files: { name: string; content: string }[] = []
+    for (const a of attachments.value) {
+      const content = await bridge.chatAttachRead(a.path)
+      if (content !== null) files.push({ name: a.name, content })
+    }
+    sending.value = false
+    if (!files.length) {
+      hint.value = t('文件读不出来了（可能被移走或者改了），重新拖一次试试')
+      return
+    }
+    text = attachMessage(text, files)
+  }
+  text = mentionNote(text, mentions.value)
+  attachments.value = []
+  mentions.value = []
+  hint.value = ''
   draft.value = ''
   query.value = ''
   live.value = { phase: 'waiting', text: '', status: '', error: '', ask: null }
@@ -147,10 +169,147 @@ function onScrollClick(e: MouseEvent): void {
 }
 
 function onKey(e: KeyboardEvent): void {
+  if (menu.value.length && !e.isComposing) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      const n = menu.value.length
+      menuIndex.value = (menuIndex.value + (e.key === 'ArrowDown' ? 1 : n - 1)) % n
+      return
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault()
+      pickMention(menu.value[menuIndex.value])
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      menu.value = []
+      return
+    }
+  }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault()
-    send()
+    void send()
   }
+}
+
+// ---------- 往对话里塞东西：拖进来的文件、粘贴的截图、@ 引用 ----------
+
+const attachments = ref<DropInfo[]>([])
+const sending = ref(false)
+/** 输入框上面的一行小字：哪个文件看不了、正在认截图…… */
+const hint = ref('')
+const dragging = ref(false)
+const REASONS: Record<string, string> = {
+  secret: '像是存着密钥的文件，不看',
+  binary: '不是文字文件，看不了',
+  'too-big': '太大了',
+  missing: '找不到这个文件',
+  dir: '是个文件夹，拖里面的文件进来'
+}
+
+async function onDrop(e: DragEvent): Promise<void> {
+  dragging.value = false
+  const files = [...(e.dataTransfer?.files ?? [])]
+  if (!bridge || !files.length) return
+  const paths = files.map((f) => bridge!.pathForFile(f)).filter(Boolean)
+  const infos = await bridge.chatAttachInspect(paths)
+  const ok = infos.filter((d) => d.kind === 'text' || d.kind === 'office')
+  const bad = infos.filter((d) => d.kind !== 'text' && d.kind !== 'office')
+  const known = new Set(attachments.value.map((a) => a.path))
+  attachments.value = [...attachments.value, ...ok.filter((d) => !known.has(d.path))].slice(0, 5)
+  hint.value = bad.map((d) => t('「{name}」{why}', { name: d.name, why: t(REASONS[d.kind] ?? '看不了') })).join('；')
+  input.value?.focus()
+}
+
+function dropAttachment(path: string): void {
+  attachments.value = attachments.value.filter((a) => a.path !== path)
+}
+
+function readDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader()
+    r.onload = () => resolve(String(r.result))
+    r.onerror = () => reject(r.error)
+    r.readAsDataURL(file)
+  })
+}
+
+/** 粘贴截图：本机认出里面的字，填进输入框（光标处） */
+async function onPaste(e: ClipboardEvent): Promise<void> {
+  const item = [...(e.clipboardData?.items ?? [])].find((i) => i.kind === 'file' && i.type.startsWith('image/'))
+  const file = item?.getAsFile()
+  if (!bridge || !file) return
+  e.preventDefault()
+  hint.value = t('正在认截图里的字……')
+  const r = await bridge.chatOcr(await readDataUrl(file))
+  if (!r.ok || !r.data) {
+    hint.value = r.error ?? t('没认出来')
+    return
+  }
+  if (!r.data.text.trim()) {
+    hint.value = t('截图里没认出字来')
+    return
+  }
+  hint.value = ''
+  insertAtCaret(ocrBlock(r.data.text))
+}
+
+function insertAtCaret(text: string): void {
+  const el = input.value
+  const at = el ? el.selectionStart : draft.value.length
+  const before = draft.value.slice(0, at)
+  const sep = before && !before.endsWith('\n') ? '\n' : ''
+  draft.value = before + sep + text + draft.value.slice(at)
+}
+
+/** 打「@」：项目（代码库里登记的）和最近的任务 */
+interface Candidate extends Mention {
+  hint: string
+}
+const mentions = ref<Mention[]>([])
+const menu = ref<Candidate[]>([])
+const menuIndex = ref(0)
+let candidates: Candidate[] = []
+let candidatesAt = 0
+
+async function loadCandidates(): Promise<Candidate[]> {
+  if (!bridge) return []
+  if (Date.now() - candidatesAt < 30_000) return candidates
+  const [projects, tasks] = await Promise.all([bridge.codeList(), bridge.agentList('')])
+  candidates = [
+    ...(projects.ok && projects.data ? projects.data.map((p) => ({ kind: 'project' as const, name: p.name, ref: p.root, hint: t('项目') })) : []),
+    ...(tasks.ok && tasks.data ? tasks.data.slice(0, 20).map((s) => ({ kind: 'task' as const, name: s.title.slice(0, 30), ref: s.id, hint: t('任务') })) : [])
+  ]
+  candidatesAt = Date.now()
+  return candidates
+}
+
+async function onInput(): Promise<void> {
+  const el = input.value
+  const q = el ? mentionQuery(draft.value.slice(0, el.selectionStart)) : null
+  if (q === null) {
+    menu.value = []
+    return
+  }
+  const all = await loadCandidates()
+  const key = q.toLowerCase()
+  menu.value = all.filter((c) => c.name.toLowerCase().includes(key)).slice(0, 8)
+  menuIndex.value = 0
+}
+
+function pickMention(c: Candidate | undefined): void {
+  const el = input.value
+  if (!c || !el) return
+  const at = el.selectionStart
+  const before = draft.value.slice(0, at).replace(/@[^\s@]*$/, `@${c.name} `)
+  draft.value = before + draft.value.slice(at)
+  mentions.value = [...mentions.value, { kind: c.kind, name: c.name, ref: c.ref }]
+  menu.value = []
+  void nextTick(() => {
+    el.focus()
+    el.selectionStart = el.selectionEnd = before.length
+  })
 }
 
 function answer(approved: boolean): void {
@@ -265,7 +424,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="history">
+  <div class="history" @dragover.prevent="dragging = !!$event.dataTransfer?.types.includes('Files')" @dragleave.self="dragging = false" @drop.prevent="onDrop">
+    <div v-if="dragging" class="drop-cover">{{ t('松手，把文件交给她看') }}</div>
     <header class="bar">
       <b>{{ t('对话') }}</b>
       <input v-model="query" type="search" :placeholder="t('搜聊过的话……')" spellcheck="false" :aria-label="t('搜对话记录')" />
@@ -337,14 +497,37 @@ onBeforeUnmount(() => {
       {{ t('在改你上一句：发出去以后会换掉原来那句和她后面的回答') }}
       <button class="ghost" type="button" @click="cancelEdit">{{ t('不改了') }}</button>
     </div>
+    <div v-if="attachments.length || hint || menu.length" class="extras">
+      <ul v-if="menu.length" class="mention-menu" role="listbox" :aria-label="t('引用项目或任务')">
+        <li
+          v-for="(c, i) in menu"
+          :key="c.kind + c.ref"
+          role="option"
+          :aria-selected="i === menuIndex"
+          :class="{ on: i === menuIndex }"
+          @mousedown.prevent="pickMention(c)"
+        >
+          <span class="kind">{{ c.hint }}</span>{{ c.name }}
+        </li>
+      </ul>
+      <div v-if="attachments.length" class="chips">
+        <span v-for="a in attachments" :key="a.path" class="chip" :title="a.path">
+          {{ a.name }}
+          <button type="button" :aria-label="t('不带这个文件')" @click="dropAttachment(a.path)">×</button>
+        </span>
+      </div>
+      <div v-if="hint" class="hint">{{ hint }}</div>
+    </div>
     <footer v-if="bridge" class="composer">
       <textarea
         ref="input"
         v-model="draft"
         rows="1"
-        :placeholder="t('和她说点什么……（Enter 发送，Shift+Enter 换行）')"
+        :placeholder="t('和她说点什么……（Enter 发送，Shift+Enter 换行；拖文件、粘贴截图、打 @ 引用项目或任务）')"
         :aria-label="t('和她说的话')"
         @keydown="onKey"
+        @input="onInput"
+        @paste="onPaste"
       />
       <ModelPicker
         class="chat-model"
@@ -358,15 +541,18 @@ onBeforeUnmount(() => {
         @pick="pickModel"
       />
       <button v-if="replying" class="ghost" :title="t('让她别说了')" @click="bridge?.chatStop()">{{ t('停下') }}</button>
-      <button class="primary" :disabled="!draft.trim()" @click="send">{{ t('发送') }}</button>
+      <button class="primary" :disabled="(!draft.trim() && !attachments.length) || sending" @click="send">{{ t('发送') }}</button>
     </footer>
   </div>
 </template>
 
 <style scoped>
 .history {
+  position: relative;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  /* 标题、对话；下面的改话提示、附件条、输入框有几个排几行 */
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-auto-rows: auto;
   height: 100%;
 }
 
@@ -565,6 +751,89 @@ onBeforeUnmount(() => {
 .acts button:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+.drop-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--ui-accent);
+  border-radius: var(--ui-r);
+  background: color-mix(in srgb, var(--ui-sunken) 85%, transparent);
+  color: var(--ui-accent);
+  font-size: 15px;
+  pointer-events: none;
+}
+
+.extras {
+  position: relative;
+  margin: 0 18px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 10px;
+  border: 1px solid var(--ui-line);
+  border-radius: 999px;
+  font-size: 12.5px;
+}
+
+.chip button {
+  padding: 0 6px;
+  border: none;
+  background: none;
+  color: var(--ui-muted);
+  cursor: pointer;
+}
+
+.hint {
+  padding: 2px 0;
+  color: var(--ui-muted);
+  font-size: 12.5px;
+}
+
+.mention-menu {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  z-index: 6;
+  min-width: 260px;
+  margin: 0 0 4px;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r);
+  background: var(--ui-surface, var(--ui-sunken));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+}
+
+.mention-menu li {
+  padding: 5px 8px;
+  border-radius: var(--ui-r-xs);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mention-menu li.on {
+  background: var(--ui-sunken);
+  color: var(--ui-accent);
+}
+
+.mention-menu .kind {
+  margin-right: 8px;
+  color: var(--ui-muted);
+  font-size: 11.5px;
 }
 
 .editing {

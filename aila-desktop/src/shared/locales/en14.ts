@@ -108,5 +108,22 @@ export const EN14: Record<string, string> = {
   "在改你上一句：发出去以后会换掉原来那句和她后面的回答": "Editing your last message: sending replaces it and her reply after it",
   "不改了": "Cancel edit",
   "她做了 {n} 步": "She took {n} steps",
-  "截图太大了": "The screenshot is too large"
+  "截图太大了": "The screenshot is too large",
+  "文件读不出来了（可能被移走或者改了），重新拖一次试试": "Couldn't read the files anymore (moved or changed?). Try dropping them again",
+  "像是存着密钥的文件，不看": "looks like it holds secrets, skipped",
+  "不是文字文件，看不了": "isn't a text file, can't read it",
+  "太大了": "is too large",
+  "找不到这个文件": "can't be found",
+  "是个文件夹，拖里面的文件进来": "is a folder. Drop the files inside it instead",
+  "看不了": "can't be read",
+  "「{name}」{why}": "\"{name}\" {why}",
+  "正在认截图里的字……": "Reading the text in the screenshot…",
+  "没认出来": "Couldn't read it",
+  "截图里没认出字来": "No text found in the screenshot",
+  "项目": "Project",
+  "任务": "Task",
+  "松手，把文件交给她看": "Drop to show her the files",
+  "引用项目或任务": "Mention a project or task",
+  "不带这个文件": "Remove this file",
+  "和她说点什么……（Enter 发送，Shift+Enter 换行；拖文件、粘贴截图、打 @ 引用项目或任务）": "Say something… (Enter to send, Shift+Enter for a new line; drop files, paste screenshots, type @ to mention a project or task)"
 }

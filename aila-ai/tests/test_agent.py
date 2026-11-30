@@ -53,6 +53,13 @@ async def test_search_then_answer() -> None:
         {"type": "text", "text": "我查", "spoken": True},
         {"type": "text", "text": "一下。", "spoken": True},
         {"type": "status", "text": "正在搜索「Python 3.13」"},
+        # 做完一步：对话页上能展开看（搜到的网页链接）
+        {
+            "type": "step",
+            "name": "web_search",
+            "label": "搜索「Python 3.13」",
+            "links": ["https://example.com/mock/1", "https://example.com/mock/2", "https://example.com/mock/3"],
+        },
         {"type": "action", "name": "nod"},
         {"type": "text", "text": "查到了。", "spoken": True},
     ]

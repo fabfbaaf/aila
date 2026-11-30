@@ -26,8 +26,11 @@ class FakeTransport implements ChatTransport {
   answers: [string, boolean][] = []
   voiceUrl = ''
   screenUrl = ''
+  /** 每次发给 AI 服务的对话 */
+  sent: { role: string; content: string }[][] = []
 
-  start(_m: unknown, onEvent: (ev: ChatEvent) => void): { cancel(): void } {
+  start(m: { role: string; content: string }[], onEvent: (ev: ChatEvent) => void): { cancel(): void } {
+    this.sent.push(m)
     this.push = onEvent
     return { cancel: () => this.cancelled++ }
   }
@@ -343,5 +346,60 @@ describe('Conversation 把回复进度推给主窗口', () => {
     transport.push({ type: 'text', text: '打开了。', spoken: true })
     transport.push({ type: 'done' })
     expect(lives.at(-1)).toBe('done|好。……要我在浏览器里打开这个网页吗？打开了。||')
+  })
+})
+
+describe('Conversation 的重说一遍、改了再发、做了哪几步', () => {
+  function chat() {
+    const ctx = setup()
+    const removed: string[] = []
+    const steps: [string, unknown][] = []
+    ctx.conv.onRemove = (id) => removed.push(id)
+    ctx.conv.onSteps = (id, s) => steps.push([id, s])
+    ctx.conv.send('运费多少')
+    ctx.transport.push({ type: 'text', text: '十块。' })
+    ctx.transport.push({ type: 'done' })
+    ctx.talk()
+    return { ...ctx, removed, steps }
+  }
+
+  it('重说一遍：去掉她上一句回答，用同样的对话再问一次', () => {
+    const { conv, transport, saved, removed, talk } = chat()
+    expect(conv.regenerate()).toBe(true)
+    expect(removed).toEqual([saved[1].id])
+    expect(transport.sent.at(-1)).toEqual([{ role: 'user', content: '运费多少' }])
+    expect(conv.regenerate()).toBe(false) // 正在说
+    transport.push({ type: 'text', text: '十二块。' })
+    transport.push({ type: 'done' })
+    talk()
+    expect(conv.messages.map((m) => m.content)).toEqual(['运费多少', '十二块。'])
+  })
+
+  it('最后一句不是她的回答时不重说', () => {
+    const { conv } = setup()
+    expect(conv.regenerate()).toBe(false)
+  })
+
+  it('改了再发：你上一句和她的回答都换掉', () => {
+    const { conv, transport, saved, removed } = chat()
+    expect(conv.editLast('  ')).toBe(false)
+    expect(conv.editLast('到上海运费多少')).toBe(true)
+    expect(removed).toEqual([saved[0].id, saved[1].id])
+    expect(transport.sent.at(-1)).toEqual([{ role: 'user', content: '到上海运费多少' }])
+  })
+
+  it('她做了哪几步：推给主窗口、跟着回答存下来，本机地址不要', () => {
+    const { conv, transport, talk, steps, saved } = chat()
+    const live: unknown[] = []
+    conv.onLive = (r) => live.push(r.steps)
+    conv.send('查一下')
+    transport.push({ type: 'step', name: 'web_search', label: '搜索「运费」', links: ['https://a.com', 'http://localhost:1/x'] })
+    transport.push({ type: 'text', text: '查到了。' })
+    transport.push({ type: 'done' })
+    talk()
+    expect(live).toContainEqual([{ label: '搜索「运费」', links: ['https://a.com'] }])
+    expect(steps).toHaveLength(1)
+    expect(steps[0][1]).toEqual([{ label: '搜索「运费」', links: ['https://a.com'] }])
+    expect(steps[0][0]).toBe(saved.at(-1)?.id) // 记在她这句回答名下
   })
 })
