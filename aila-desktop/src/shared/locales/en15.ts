@@ -73,4 +73,10 @@ export const EN15: Record<string, string> = {
   "选文件夹": "Choose folder",
   "Codex 第二账号": "Codex second account",
   "Claude Code 第二账号": "Claude Code second account",
+  "艾拉 · 任务「{name}」在等你": "Aila · Task \"{name}\" is waiting for you",
+  "艾拉 · {n} 个任务在等你": "Aila · {n} tasks waiting for you",
+  "要{action}，等你点头": "Wants to {action}. Waiting for your OK",
+  "有一步要你确认": "A step needs your approval",
+  "计划写好了，等你看": "The plan is ready for your review",
+  "（还没开始）": "(not started yet)",
 }
