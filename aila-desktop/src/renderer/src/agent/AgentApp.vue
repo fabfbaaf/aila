@@ -465,14 +465,19 @@ async function refreshList(loud = false): Promise<void> {
     sessions.value = result
     const active = current.value
     const latest = active && result.find((session) => session.id === active.id)
-    if (active && latest && latest.events > t.value.lastSeq) {
-      active.cost = latest.cost ?? null
-      t.value.budget = validBudget(latest.budget) ? latest.budget : null
-    }
-    if (active && latest) active.pair_pending = latest.pair_pending
-    if (active && latest?.pair_pending && !streaming.has(active.id)) {
-      streaming.add(active.id)
-      source.watch(active.id, t.value.lastSeq)
+    if (active && latest) {
+      const after = t.value.lastSeq
+      if (latest.events > after) {
+        active.cost = latest.cost ?? null
+        t.value.budget = validBudget(latest.budget) ? latest.budget : null
+      }
+      active.pair_pending = latest.pair_pending
+      // 后台的一轮可能已经结束，仍要补齐没收到的事件。
+      if (!opening.value && !streaming.has(active.id)
+        && (latest.running || latest.pair_pending || latest.events > after + 1)) {
+        streaming.add(active.id)
+        source.watch(active.id, after)
+      }
     }
   } catch (err) {
     if (request === listRequest && loud) {
@@ -1288,7 +1293,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-else ref="scroller" class="scroll" @scroll.passive="onScroll">
         <div v-if="current" class="transcript">
-          <button v-if="current.pair && current.parent" class="ghost" type="button" @click="open(current.parent!)">
+          <button v-if="current.parent" class="ghost" type="button" @click="open(current.parent!)">
             {{ tr('返回主任务') }}
           </button>
           <CollaborationPanel

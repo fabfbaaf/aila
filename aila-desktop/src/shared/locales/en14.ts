@@ -40,6 +40,8 @@ export const EN14: Record<string, string> = {
   "你退回了修改（{n} 条意见）": "You sent it back ({n} comments)",
   "你退回了修改": "You sent it back",
   "派出去的活交回来了": "Delegated work came back",
+  "主任务退回修改": "Lead requested revisions",
+  "联合验收未通过": "Joint validation failed",
   "重做第 {n} 阶段：退回了这一阶段改的 {count} 个文件": "Redoing stage {n}: rolled back {count} files it changed",
   "重做第 {n} 阶段": "Redo stage {n}",
   "；没退回：{files}": "; not rolled back: {files}",

@@ -183,6 +183,40 @@ describe('新任务的模型', () => {
 })
 
 describe('主任务协作', () => {
+  it.each([true, false])('补齐后台启动或已结束的任务事件（运行中 %s）', async (running) => {
+    const streamEnd = vi.mocked(fixture.source.onStreamEnd).mock.calls[0][0]
+    const watch = vi.mocked(fixture.source.watch)
+    vi.mocked(fixture.source.list).mockResolvedValue([{ ...summary(), running: false, events: 3 }])
+    event('s1', { type: 'turn_end', seq: 2, t: 2, reason: 'done' })
+    streamEnd('s1')
+    await settle()
+    watch.mockClear()
+
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(watch).not.toHaveBeenCalled()
+
+    vi.mocked(fixture.source.list).mockResolvedValue([{ ...summary(), running, events: running ? 3 : 5 }])
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(watch.mock.calls).toEqual([['s1', 2]])
+
+    event('s1', { type: 'user', seq: 3, t: 3, handback: ['child'], title: '「后端」交回来了', text: '后端修好了' })
+    event('s1', { type: 'turn_end', seq: 4, t: 4, reason: 'done' })
+    await settle()
+    expect(viewText(root)).toContain('「后端」交回来了')
+  })
+
+  it('单独派出的子任务也能直接返回主任务', async () => {
+    vi.mocked(fixture.source.get).mockResolvedValueOnce({
+      ...summary(), id: 'child', parent: 's1', running: false,
+      events: [{ type: 'start', seq: 0 }]
+    })
+    await debug.open('child')
+    const back = find(root, (item) => item.tag === 'button' && viewText(item) === '返回主任务')
+    expect(back).toBeDefined()
+    await back!.props.onClick()
+    expect(fixture.source.get).toHaveBeenLastCalledWith('s1')
+  })
+
   it('显示接口与负责文件，点击确认后才提交派工', async () => {
     const proposal = {
       type: 'pair_proposal', seq: 2, proposal_id: 'p1', contract: '返回 items',

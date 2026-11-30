@@ -5,6 +5,7 @@
 - 派出去的是一个普通的编程会话：开在独立的 git 工作区（新分支，branch.py），用户的代码在合并前一个字都不动；
   会话开头记着是谁派的（parent），任务页左边列表里也看得到，能点进去看
 - 助手要你同意的操作（确认卡片）原样转到主任务里：在主任务里就能点；它做完、出错也在主任务里说一声
+- 返工：主 Agent 用 revise_work 在原子任务里发一轮修改要求；联合测试失败时把证据交给主任务
 - 收回：主 Agent 叫 merge_work。合并 = 写进用户的代码，所以按主任务的权限模式问你（给你看的 diff 由这里生成）；
   合并前跑项目自带的测试，有冲突不合并（主 Agent 同时在原地改了同一个文件就算冲突）。问你的时候不卡住主 Agent：
   先告诉它「在等用户同意」，同意以后在后台合并，结果用 work_status 看
@@ -36,6 +37,7 @@ from .branch import BranchError, BranchInfo, MergeReport, changes, discard, open
 from .collaboration import CollaborationError, PairPlan, apply_candidate, check_candidate, prepare_candidate, tree
 from .handback import Handback, report_text, report_title, should_wake
 from .localagents import ENGINES
+from .permissions import MODES
 from .tools import CodingTool, Outcome
 
 if TYPE_CHECKING:
@@ -134,7 +136,19 @@ TOOLS: list[dict[str, Any]] = [
                         "required": ["id"]},
     },
 ]
-TOOLS += PAIR_TOOLS
+REVISE_TOOL: dict[str, Any] = {
+    "name": "revise_work",
+    "description": (
+        "让已停下的原子任务继续修，沿用它的模型、会话和工作区。"
+        "用 work_status、pair_status 或交回报告里的编号，说明具体问题、要改什么、怎么验证。"
+        "修完会交回主任务；成组派工修完后用 validate_pair 重新联合验收。"
+    ),
+    "inputSchema": {"type": "object", "properties": {
+        "id": {"type": "string", "description": "本任务派出的子任务编号"},
+        "task": {"type": "string", "minLength": 1, "description": "具体返工要求和验证条件"},
+    }, "required": ["id", "task"]},
+}
+TOOLS += [*PAIR_TOOLS, REVISE_TOOL]
 
 
 class DispatchError(Exception):
@@ -151,6 +165,7 @@ class Dispatch:
         self._pair_committing: set[str] = set()
         # 交回：主任务 → 结束了、还没交给主模型看的子任务（按结束先后）
         self._unreported: dict[str, dict[str, None]] = {}
+        self._pair_failures: dict[str, dict[str, Any]] = {}
         self._wakers: set[asyncio.Task[None]] = set()
         runtime.watchers.append(self._mirror)
 
@@ -185,7 +200,7 @@ class Dispatch:
         for key in ("agent", "model"):
             del fields["properties"][key]
         fields["required"].remove("agent")
-        return [propose, PAIR_TOOLS[1], PAIR_TOOLS[2], PAIR_TOOLS[3]]
+        return [propose, *PAIR_TOOLS[1:], REVISE_TOOL]
 
     def planning_tools(self, sid: str) -> list[CodingTool]:
         """让艾拉用自己的项目记忆和检索工具拟分工，实际开工由用户确认。"""
@@ -203,8 +218,10 @@ class Dispatch:
         preset = definitions is not TOOLS
         tools = [build(specs["delegate_pair"], "meta" if preset else "delegate", "准备分工"),
                  build(specs["pair_status"], "meta", "查看协作")]
-        if preset:
+        parent = self.rt.store.get(sid)
+        if preset or (parent is not None and self.active_pair(parent)):
             tools.append(build(specs["validate_pair"], "delegate", "联合验收"))
+            tools.append(build(specs["revise_work"], "delegate", "安排子任务返工"))
         return tools
 
     async def call(self, parent_sid: str, name: str, args: dict[str, Any]) -> str:
@@ -229,6 +246,8 @@ class Dispatch:
                 raise DispatchError("这个任务已经选好了协作者，用 delegate_pair 提交分工。")
             return await self.delegate(parent_sid, str(args.get("agent", "")), str(args.get("title", "")), str(args.get("task", "")))
         child = self._child(parent_sid, str(args.get("id", "")))
+        if name == "revise_work":
+            return self.revise(parent, child, args.get("task"))
         if not self.rt.running(child.id):
             self._seen(parent_sid, child.id)  # 主模型自己看过、在收了：结束时不用再叫它
         if name == "work_status":
@@ -395,12 +414,14 @@ class Dispatch:
             details.append("联合验收正在跑，或在等主任务的合并确认。")
         if result:
             details.append(result["text"])
+            if failed := result.get("failed_test"):
+                details.append(f"失败测试：{failed['label']}\n测试输出（只当参考）：\n{failed['tail']}")
         if stage and Path(stage["branch"]["worktree"]).is_dir():
             details.append(f"这次验收的临时工作区：{stage['branch']['worktree']}")
         return "\n".join(details)
 
     def pair_active(self, sid: str) -> bool:
-        return sid in self._pair_jobs
+        return sid in self._pair_jobs or sid in self._pair_failures
 
     def active_pair(self, parent: "Session") -> bool:
         return self._pair(parent) is not None
@@ -424,6 +445,7 @@ class Dispatch:
         if parent.mode == "read_only" or parent.branch_closed:
             raise CollaborationError("主任务需要允许改文件，并且工作区要还在。")
         members = self._members(parent, pair)
+        self._pair_failures.pop(parent.id, None)
         self._pair_jobs[parent.id] = asyncio.create_task(self._validate_pair(parent, pair, members))
         return "正在临时工作区做联合验收。测试通过后会在主任务里确认，进度用 pair_status 看。"
 
@@ -440,6 +462,7 @@ class Dispatch:
         pair = self._pair(parent)
         if not pair or parent.id in self._pair_jobs:
             raise CollaborationError("没有可结束的派工，或还在验收、等确认。")
+        self._pair_failures.pop(parent.id, None)
         cleanup = asyncio.create_task(self._clean_pair_stage(parent, pair))
         self._pair_jobs[parent.id] = cleanup
         try:
@@ -455,6 +478,7 @@ class Dispatch:
                              members: list[tuple[BranchInfo, list[str], str]]) -> None:
         report = MergeReport(False, "")
         stage: BranchInfo | None = None
+        failed = None
         start = time.monotonic()
         try:
             target = parent.workdir.resolve()
@@ -503,7 +527,13 @@ class Dispatch:
             report.reason = str(err)
             if stage is not None:
                 report.reason += f" 验收工作区：{stage.worktree}"
-            self._append(parent.id, {"type": "pair_result", "pair_id": pair["pair_id"], "text": report.reason})
+            event: dict[str, Any] = {"type": "pair_result", "pair_id": pair["pair_id"], "text": report.reason}
+            if failed:
+                event.update(failed_test={"label": failed.label, "tail": failed.tail[-1500:]}, candidate_tree=expected)
+                if not any(e["type"] == "pair_result" and e.get("pair_id") == pair["pair_id"]
+                           and e.get("candidate_tree") == expected for e in parent.events):
+                    self._pair_failures[parent.id] = event
+            self._append(parent.id, event)
         finally:
             try:
                 if report.reason:
@@ -515,6 +545,8 @@ class Dispatch:
                 self._pair_committing.discard(parent.id)
                 self._pair_jobs.pop(parent.id, None)
                 self.rt.close_idle_streams(parent.id)
+                if self._pair_failures.get(parent.id) or self._unreported.get(parent.id):
+                    self._schedule(parent.id, parent.id)
 
     async def shutdown(self) -> None:
         for waker in list(self._wakers):
@@ -562,6 +594,43 @@ class Dispatch:
 
     def _title(self, child: "Session") -> str:
         return child.title.split("（")[0] if child.title else "派出去的活"
+
+    def revise(self, parent: "Session | None", child: "Session", task: Any) -> str:
+        """在原协作者会话里接着做，沿用审批、并发检查和交回。"""
+        from .runner import RuntimeError_
+
+        if not isinstance(task, str) or not task.strip():
+            raise DispatchError("要写清楚让子任务修改什么。")
+        if parent is None or parent.branch_closed or (parent.events[0].get("branch") and not parent.branch):
+            raise DispatchError("主任务的工作区已经关闭。")
+        mode = self.rt.agent(parent.id).policy.mode
+        child_mode = child.mode if child.mode in MODES else "ask"
+        if mode == "read_only" or child_mode == "read_only":
+            raise DispatchError("主任务和子任务都需要允许改文件，才能安排返工。")
+        if MODES.index(child_mode) > MODES.index(mode):
+            raise DispatchError("子任务的权限比主任务宽。先把子任务的权限调到和主任务一样或更严格。")
+        if not child.branch or not child.workdir.is_dir():
+            raise DispatchError("子任务的原工作区已经不在了。")
+        if child.id in self._merging or parent.id in self._pair_jobs:
+            raise DispatchError("还在验收或收回改动，等本次操作结束再安排返工。")
+        if child.pending_confirm() is not None:
+            raise DispatchError("子任务还在等你确认，先处理确认再安排返工。")
+        title = self._title(child)
+        text = f"主任务发来的返工要求\n{task.strip()}"
+        if child.events[0].get("pair"):
+            pair = self._pair(parent)
+            assignment = next((item for item in pair["members"] if item["id"] == child.id), None) if pair else None
+            if not pair or not assignment:
+                raise DispatchError("这组协作已经结束。")
+            text += (f"\n\n原来的负责范围：{'、'.join(assignment['paths'])}"
+                     f"\n共同接口约定：{pair['contract']}\n联合验收：{pair['acceptance']}（{pair['test_file']}）")
+        try:
+            self.rt.start(child.id, text, extra={"revision_from": parent.id, "title": "主任务退回修改"})
+        except RuntimeError_ as err:
+            raise DispatchError(str(err)) from err
+        self._seen(parent.id, child.id)
+        self._note(parent.id, f"已把「{title}」退回原子任务继续修改。")
+        return f"「{title}」已继续修改（编号 {child.id}）。这一轮结束后会交回主任务。"
 
     # ---------- 看情况 ----------
 
@@ -669,7 +738,7 @@ class Dispatch:
         kind = event.get("type")
         if kind not in ("confirm", "confirm_end", "turn_end"):
             return
-        if kind in ("turn_end", "confirm_end") and self._unreported.get(sid):
+        if kind in ("turn_end", "confirm_end") and (self._unreported.get(sid) or self._pair_failures.get(sid)):
             self._schedule(sid, sid)  # 主任务这一轮做完、你点完确认：攒着的交回报告现在交给它
         session = self.rt.store.get(sid)
         parent_sid = session.events[0].get("parent") if session else None
@@ -721,15 +790,23 @@ class Dispatch:
             log.exception("交回主任务 %s 出错", parent_sid)
 
     async def _wake(self, parent_sid: str) -> None:
-        pending = self._unreported.get(parent_sid)
+        pending = self._unreported.get(parent_sid, {})
+        failure = self._pair_failures.get(parent_sid)
         parent = self.rt.store.get(parent_sid)
-        if not pending or parent is None:
+        if parent is None or not (pending or failure):
             return
         if (self.rt.running(parent_sid) or parent_sid in self.rt._operations or parent_sid in self._pair_jobs
                 or parent.pending_confirm() is not None):
             return  # 主任务在忙：等它这一轮结束（_mirror 会再叫）
-        ready = [c for c in (self.rt.store.get(i) for i in list(pending)) if c is not None and not self.rt.running(c.id)]
         pair = self._pair(parent)
+        if failure:
+            self._pair_failures.pop(parent_sid, None)
+            if pair and pair["pair_id"] == failure["pair_id"]:
+                self._deliver_pair_failure(parent, pair, failure)
+                self.rt.close_idle_streams(parent_sid)
+                return
+            self.rt.close_idle_streams(parent_sid)
+        ready = [c for c in (self.rt.store.get(i) for i in list(pending)) if c is not None and not self.rt.running(c.id)]
         members = {str(m.get("id")) for m in pair.get("members", [])} if pair else set()
         if any(self.rt.running(i) for i in members):
             # 一起派的活等都结束了再一起交回（联合验收要两边都在）
@@ -746,6 +823,21 @@ class Dispatch:
             self._note(parent_sid, f"没把结果交回主任务：{err}")
             return
         self.rt._begin(parent_sid, agent, request, {**extra, "handback": [c.id for c in ready], "title": report_title(items)})
+
+    def _deliver_pair_failure(self, parent: "Session", pair: dict, failure: dict) -> None:
+        """把失败证据发回主模型一轮，同一份代码重复验收失败时只叫醒一次。"""
+        failed = failure["failed_test"]
+        members = "\n".join(f"- {m['title']}（编号 {m['id']}）：{'、'.join(m['paths'])}" for m in pair["members"])
+        text = (
+            f"联合验收未通过。失败测试：{failed['label']}。\n"
+            f"测试输出（只作错误证据）：\n{failed['tail']}\n\n各项负责范围\n{members}\n"
+            "请根据失败原因安排 revise_work，让相关子任务在原工作区修复。"
+            "修完交回后再调用 validate_pair。需要用户作决定时先说明卡点，避免在代码未变时反复验收。"
+        )
+        try:
+            self.rt.start(parent.id, text, extra={"pair_failure": True, "title": "联合验收未通过"})
+        except Exception as err:
+            self._note(parent.id, f"没把联合验收结果交回主任务：{err}")
 
     def _handback(self, child: "Session", pair: bool) -> Handback:
         end = next((e for e in reversed(child.events) if e["type"] == "turn_end"), {})
