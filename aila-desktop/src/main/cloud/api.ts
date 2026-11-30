@@ -112,6 +112,11 @@ export class CloudApi {
     return this.request('POST', '/api/messages', { messages: body })
   }
 
+  /** 删一句对话（只打标记，别的设备拉到这条变更也会删） */
+  deleteMessage(id: string): Promise<{ seq: number }> {
+    return this.request('DELETE', `/api/messages/${encodeURIComponent(id)}`)
+  }
+
   putSetting(key: string, value: unknown): Promise<{ seq: number }> {
     return this.request('PUT', `/api/settings/${encodeURIComponent(key)}`, { value })
   }

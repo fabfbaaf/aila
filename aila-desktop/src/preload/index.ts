@@ -1,3 +1,4 @@
+import type { ChatStep } from '../shared/steps'
 import type { DocumentSource, ProjectAnswer, ProjectDocuments, ProjectEvidenceQuery } from '../shared/evidence'
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { AI_SERVICE_URL, type Bond, type ChatEvent, type ChatMessage, type LiveReply } from '../shared/chat'
@@ -117,6 +118,16 @@ const api = {
   // 对话记录（本地保存，登录后同步到云端）
   historyLoad: (): Promise<StoredMessage[]> => ipcRenderer.invoke('history:load'),
   historyAppend: (m: StoredMessage): void => ipcRenderer.send('history:append', m),
+  /** 她这句回答做了哪几步（角色窗口记；主窗口的对话页读、点链接） */
+  historySteps: (id: string, steps: ChatStep[]): void => ipcRenderer.send('history:steps', id, steps),
+  historyStepsLoad: (): Promise<Record<string, ChatStep[]>> => ipcRenderer.invoke('history:steps-load'),
+  chatOpenLink: (id: string, step: number, index: number): Promise<boolean> => ipcRenderer.invoke('chat:open-link', id, step, index),
+  /** 主窗口对话框：拖进来的文件先检查、再读；粘贴的截图在本机认字 */
+  chatAttachInspect: (paths: string[]): Promise<DropInfo[]> => ipcRenderer.invoke('chat:attach-inspect', paths),
+  chatAttachRead: (path: string): Promise<string | null> => ipcRenderer.invoke('chat:attach-read', path),
+  chatOcr: (image: string): Promise<AiResult<{ text: string }>> => ipcRenderer.invoke('chat:ocr', image),
+  /** 从对话记录里删一句（角色窗口用：重说一遍、改了再发） */
+  historyRemove: (id: string): void => ipcRenderer.send('history:remove', id),
   /** 认识多久了：桌面上的台词按熟不熟换着说 */
   bond: (): Promise<Bond | null> => ipcRenderer.invoke('bond:get'),
   onHistoryRemote: (cb: (changes: RemoteChanges) => void): Unsubscribe => listen('history:remote', cb),
@@ -188,6 +199,11 @@ const api = {
   chatLiveState: (): Promise<LiveReply | null> => ipcRenderer.invoke('chat:live-state'),
   chatAnswer: (id: string, approved: boolean): void => ipcRenderer.send('chat:answer', id, approved),
   chatStop: (): void => ipcRenderer.send('chat:stop'),
+  /** 主窗口对话页：让她把上一次的回答重说一遍 / 改一下你上一句再发 */
+  chatRedo: (): void => ipcRenderer.send('chat:redo'),
+  chatEdit: (text: string): void => ipcRenderer.send('chat:edit', text),
+  onChatRedo: (cb: () => void): Unsubscribe => listen('chat:redo', cb),
+  onChatEdit: (cb: (text: string) => void): Unsubscribe => listen('chat:edit', cb),
   // 角色窗口：把回复的进度推出去；收主窗口那边的回答、停下
   chatLive: (r: LiveReply): void => ipcRenderer.send('chat:live', r),
   onChatAnswer: (cb: (id: string, approved: boolean) => void): Unsubscribe => listen('chat:answer', cb),

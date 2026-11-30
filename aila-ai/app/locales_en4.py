@@ -165,4 +165,6 @@ EN4: dict[str, str] = {
     "没找到这个任务。用 task_status 不填 task 看看最近有哪些。": "Couldn't find that task. Call task_status without a task to see recent ones.",
     "聊天管任务": "Tasks from chat",
     "在对话里问任务进度、让它接着做或停下、回答它在等的确认、看一眼电脑屏幕": "Ask about task progress, continue or stop tasks, answer their approvals and glance at the computer screen from chat",
+    "这不是一张能打开的图片。": "That isn't an image that can be opened.",
+    "这台电脑上认不了图里的字：缺少本地文字识别组件。": "This computer can't read text from images: the local OCR component is missing.",
 }

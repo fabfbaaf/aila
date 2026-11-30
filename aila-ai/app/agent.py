@@ -5,8 +5,13 @@
 
 会改东西的工具（打开网页、发消息……）执行前先推送 confirm 事件，等用户回答：
 同意了才执行，不同意或者一直没回答就告诉大模型「没有执行」。
+
+每个工具做完推一条 step 事件（做了什么、相关的网址）：对话页上每句回答下面能展开看她查了什么、读了哪些网页。
+网址只取工具参数里的和结果里出现的 http(s) 地址，桌面端打开前再查一遍（只开公网地址）。
 """
 
+import json
+import re
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -82,6 +87,7 @@ async def run_agent(
             finally:
                 EMIT.reset(token)
             add_result(call, result)
+            yield step_event(call.name, toolbox.status(call), call.arguments, result)
             for event in side:  # 工具想告诉桌面端的事（比如打开工作窗口）
                 yield event  # type: ignore[misc]
 
@@ -94,3 +100,26 @@ def _assistant_tool_message(text: str, calls: list[ToolCall]) -> dict[str, Any]:
             {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.arguments}} for c in calls
         ],
     }
+
+
+STEP_LINKS = 6
+_URL = re.compile(r"https?://[^\s<>\"'`)\]}，。、；：！？（）「」『』【】《》]+", re.IGNORECASE)
+
+
+def step_event(name: str, status: str, arguments: str, result: str) -> dict[str, Any]:
+    """一个工具做完：给对话页看的一步。label 去掉「正在」（做完了），链接先放参数里的，再放结果里出现的"""
+    label = status[2:] if status.startswith("正在") else status
+    links: list[str] = []
+    try:
+        args = json.loads(arguments or "{}")
+    except json.JSONDecodeError:
+        args = {}
+    candidates = [str(args.get("url", ""))] if isinstance(args, dict) else []
+    candidates += _URL.findall(result or "")
+    for url in candidates:
+        url = url.rstrip(".,;:!?")
+        if _URL.fullmatch(url) and url not in links and len(url) <= 500:
+            links.append(url)
+        if len(links) >= STEP_LINKS:
+            break
+    return {"type": "step", "name": name, "label": label[:120], "links": links}

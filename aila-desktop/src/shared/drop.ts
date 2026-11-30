@@ -95,3 +95,48 @@ export function clipboardMessage(said: string, clip: string): string | null {
   const { text, cut } = cap(redact(trimmed))
   return `${said}\n\n（剪贴板里的内容${cut ? `，太长只给了前 ${MAX_CONTENT} 字` : ''}，密钥已打码）\n\`\`\`\n${text}\n\`\`\``
 }
+
+// ---------- 主窗口对话框里塞进来的东西：拖进来的文件、粘贴的截图、@ 引用 ----------
+
+/** 一句话里文件内容一共最多这么多字（加上你说的话不超过 AI 服务的 8000 字） */
+export const MAX_ATTACH_TOTAL = 7000
+
+/** 你说的话带上拖进来的几个文件（密钥打码，太长截断）；没说话就用默认的「帮我看看」 */
+export function attachMessage(said: string, files: { name: string; content: string }[]): string {
+  const head = said.trim() || (files.length === 1 ? `帮我看看这个文件「${files[0].name}」，说说它是做什么的，有没有明显的问题。` : '帮我看看这几个文件。')
+  if (!files.length) return head
+  const per = Math.max(300, Math.floor((MAX_ATTACH_TOTAL - head.length) / files.length))
+  const parts = files.map((f) => {
+    const text = redact(f.content)
+    const cut = text.length > per
+    return `文件「${f.name}」${cut ? `（太长了，只给了前 ${per} 字）` : ''}：\n\`\`\`\n${text.slice(0, per)}\n\`\`\``
+  })
+  return [head, ...parts].join('\n\n')
+}
+
+/** 粘贴的截图在本机认出来的字：填进输入框（你看过再发） */
+export function ocrBlock(text: string): string {
+  const { text: body, cut } = cap(redact(text.trim()))
+  return `（截图里的字，本机认出来的${cut ? `，太长只留了前 ${MAX_CONTENT} 字` : ''}）\n\`\`\`\n${body}\n\`\`\``
+}
+
+export interface Mention {
+  kind: 'project' | 'task'
+  name: string
+  /** 项目的路径 / 任务的编号 */
+  ref: string
+}
+
+/** 你说的话里 @ 了哪些项目、任务：句末加一段引用，她用自己的工具去查（项目按名字搜代码，任务用 task_status 看进度） */
+export function mentionNote(said: string, mentions: Mention[]): string {
+  const used = mentions.filter((m, i) => said.includes(`@${m.name}`) && mentions.findIndex((x) => x.kind === m.kind && x.ref === m.ref) === i)
+  if (!used.length) return said
+  const parts = used.map((m) => (m.kind === 'project' ? `项目「${m.name}」（${m.ref}）` : `任务「${m.name}」（编号 ${m.ref}，用 task_status 看进度）`))
+  return `${said}\n\n（引用：${parts.join('；')}）`
+}
+
+/** 输入框里光标前面是不是正在打「@xx」：返回打了的那几个字（没在打是 null） */
+export function mentionQuery(beforeCaret: string): string | null {
+  const m = /(^|\s)@([^\s@]{0,30})$/.exec(beforeCaret)
+  return m ? m[2] : null
+}

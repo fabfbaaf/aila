@@ -34,9 +34,38 @@ export class HistoryStore {
     return this.messages.filter((m) => !m.deleted)
   }
 
-  /** 还没上传的 */
+  /** 还没上传的（本机删掉、从没上传过的不用传） */
   unsynced(): StoredMessage[] {
-    return this.messages.filter((m) => m.seq === undefined)
+    return this.messages.filter((m) => m.seq === undefined && !m.deleted)
+  }
+
+  /** 本机删了、还没告诉云端的 */
+  pendingDeletes(): StoredMessage[] {
+    return this.messages.filter((m) => m.deletePending)
+  }
+
+  /**
+   * 本机删一句（「重说一遍」删掉她上一次的回答，「改一下再发」删掉原来那句和后面的回答）。
+   * 和别处删的一样只打标记、清空内容：已经上传过的记下来等同步时告诉云端，别的设备也会删掉；没上传过的就只在本机
+   */
+  remove(id: string): boolean {
+    const m = this.byId.get(id)
+    if (!m || m.deleted) return false
+    m.deleted = true
+    m.content = ''
+    if (m.seq === undefined) m.seq = -1
+    else m.deletePending = true
+    this.scheduleSave()
+    return true
+  }
+
+  /** 云端收到了删除 */
+  markDeleted(id: string, seq: number): void {
+    const m = this.byId.get(id)
+    if (!m || !m.deletePending) return
+    delete m.deletePending
+    m.seq = Math.max(m.seq ?? -1, seq)
+    this.scheduleSave()
   }
 
   get size(): number {

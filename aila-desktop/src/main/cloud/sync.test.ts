@@ -48,8 +48,15 @@ class FakeServer {
       if (this.goneMemories.has(m.id)) throw new ApiError(410, 'MEMORY_DELETED', '这条记忆已经删掉了')
       return { seq: ++this.lastSeq }
     },
-    deleteMemory: async () => ({ seq: ++this.lastSeq })
+    deleteMemory: async () => ({ seq: ++this.lastSeq }),
+    deleteMessage: async (id: string) => {
+      if (this.offline) throw new NetworkError('offline')
+      this.deletedMessages.push(id)
+      return { seq: ++this.lastSeq }
+    }
   }
+
+  deletedMessages: string[] = []
 
   goneMemories = new Set<string>()
 }
@@ -108,6 +115,23 @@ beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 
 describe('SyncEngine', () => {
+  it('本机删的一句：上传过的告诉云端，没上传过的只在本机删', async () => {
+    const { server, store, engine } = setup()
+    store.add(msg('a'))
+    engine.start()
+    await engine.flush()
+    store.add(msg('b'))
+    expect(store.remove('a')).toBe(true)
+    expect(store.remove('b')).toBe(true)
+    expect(store.remove('a')).toBe(false)
+    expect(store.unsynced()).toHaveLength(0) // 删掉的、没上传过的 b 不用传
+    expect(store.pendingDeletes().map((m) => m.id)).toEqual(['a'])
+    await engine.flush()
+    expect(server.deletedMessages).toEqual(['a'])
+    expect(store.pendingDeletes()).toHaveLength(0)
+    expect(store.visible()).toHaveLength(0)
+  })
+
   it('上传本地消息，拿到序号', async () => {
     const { server, store, engine } = setup()
     store.add(msg('a'))

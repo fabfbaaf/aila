@@ -9,6 +9,8 @@ export interface StoredMessage {
   createdAt: string
   seq?: number
   deleted?: boolean
+  /** 本机删了（重说一遍、改了再发），还没告诉云端 */
+  deletePending?: boolean
 }
 
 /** 同步状态：signed-out 没登录；connecting 正在连；online 已连上；offline 连不上（会自动重连） */

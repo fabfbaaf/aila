@@ -5,6 +5,7 @@ import json
 import logging
 import secrets
 from collections.abc import AsyncIterator
+from functools import lru_cache
 from datetime import datetime
 from typing import Any, Literal
 
@@ -196,6 +197,56 @@ async def chat(
 class ConfirmAnswer(BaseModel):
     id: str = Field(min_length=1, max_length=64)
     approved: bool
+
+
+class OcrIn(BaseModel):
+    # 粘贴进对话框的截图（PNG / JPEG 的 base64，可以带 data: 前缀）
+    image: str = Field(min_length=16, max_length=12_000_000)
+
+
+OCR_MAX_SIDE = 2400
+OCR_MAX_CHARS = 6000
+
+
+@lru_cache(maxsize=1)
+def _ocr() -> Any:
+    from ..screen.ocr import Ocr
+
+    return Ocr()
+
+
+def ocr_text(image_b64: str) -> str:
+    """截图里的字：在本机认出来（RapidOCR，和看屏幕用的同一个），常见的密钥写法打码；图本身不发给大模型"""
+    import base64
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    from ..screen.detect import redact
+
+    data = image_b64.split(",", 1)[1] if image_b64.startswith("data:") else image_b64
+    try:
+        img = Image.open(io.BytesIO(base64.b64decode(data, validate=True))).convert("RGB")
+    except Exception as err:
+        raise ValueError("这不是一张能打开的图片。") from err
+    if max(img.size) > OCR_MAX_SIDE:
+        scale = OCR_MAX_SIDE / max(img.size)
+        img = img.resize((round(img.width * scale), round(img.height * scale)))
+    lines = _ocr().lines(np.asarray(img)[:, :, ::-1].copy())  # RapidOCR 要 BGR
+    return redact("\n".join(lines))[:OCR_MAX_CHARS]
+
+
+@router.post("/chat/ocr")
+async def chat_ocr(req: OcrIn) -> dict[str, str]:
+    """粘贴进对话框的截图：本机认出里面的字，交给桌面端填进输入框（你看过再发）"""
+    try:
+        text = await asyncio.to_thread(ocr_text, req.image)
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err)) from err
+    except ImportError as err:
+        raise HTTPException(status_code=503, detail="这台电脑上认不了图里的字：缺少本地文字识别组件。") from err
+    return {"text": text}
 
 
 @router.post("/chat/confirm")

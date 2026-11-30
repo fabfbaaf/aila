@@ -289,15 +289,23 @@ describe('Conversation 的口播和全文', () => {
 describe('trimHistory', () => {
   it('超过上限时一次丢一批，开头隔好几条才变', () => {
     const list = Array.from({ length: 40 }, (_, i) => i)
-    expect(trimHistory(list)).toBe(list)
-    const over = trimHistory([...list, 40])
+    expect(trimHistory(list, 40, 10)).toBe(list)
+    const over = trimHistory([...list, 40], 40, 10)
     expect(over).toHaveLength(30)
     expect(over[0]).toBe(11)
     // 接下来 10 条里开头都不变
     let h = over
-    for (let i = 41; i < 51; i++) h = trimHistory([...h, i])
+    for (let i = 41; i < 51; i++) h = trimHistory([...h, i], 40, 10)
     expect(h[0]).toBe(11)
-    expect(trimHistory([...h, 51])[0]).toBe(22)
+    expect(trimHistory([...h, 51], 40, 10)[0]).toBe(22)
+  })
+
+  it('默认多留一些（160 条）：服务那边裁窗口、把滑出去的写成摘要', () => {
+    const list = Array.from({ length: 160 }, (_, i) => i)
+    expect(trimHistory(list)).toBe(list) // 比服务的窗口（40）长得多：服务看得到滑出去的话
+    const over = trimHistory([...list, 160])
+    expect(over).toHaveLength(120)
+    expect(over[0]).toBe(41)
   })
 })
 

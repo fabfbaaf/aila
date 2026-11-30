@@ -7,10 +7,14 @@
  *   她正在说的回复由角色窗口推过来（chat:live）实时显示；说完记进对话记录，这里从记录里显示。所以两边永远是同一段对话
  * - 桌面上的气泡只放短的、念出来的那部分；这里显示全文，按 Markdown 排（agent/markdown.ts：先转义再插固定标签，回复里的 HTML 不会执行）
  * - 她问「要不要……」时这里也有按钮，回答交回给她，只认她正在问的那一个
+ * - 每句话能复制；她最后一次的回答能「重说一遍」，你最后一句能「改一下再发」（都交给她那边去做：
+ *   删掉记录里原来的那几句、拿同样的上文再问，见 chat/Conversation.ts 的 regenerate / editLast）；代码块一键复制
+ * - 她每句回答下面能展开看做了哪几步（查了什么、读了哪些网页）；链接只交「第几句、第几步、第几个」，主进程查出地址再开
  */
 import { t, lang, dateText } from '../i18n'
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { LiveReply } from '../../../shared/chat'
+import { shortLink, type ChatStep } from '../../../shared/steps'
 import type { StoredMessage } from '../../../shared/cloud'
 import { renderMarkdown } from '../agent/markdown'
 import { bridge } from '../platform/bridge'
@@ -22,6 +26,8 @@ import { AILA, chatPick, chatUpdate, samePick, stillLoading, type ModelPick } fr
 import type { AgentEngine, ModelGroup } from '../../../shared/agent'
 
 const messages = ref<StoredMessage[]>([])
+/** 她每句回答做了哪几步（按回答的 id；只有本机记过的才有） */
+const steps = ref<Record<string, ChatStep[]>>({})
 const query = ref('')
 const now = ref(new Date())
 const live = ref<LiveReply | null>(null)
@@ -48,7 +54,9 @@ const showLive = computed(() => !!live.value && !query.value && (replying.value 
 async function load(): Promise<void> {
   if (!bridge) return
   const stick = nearBottom()
-  messages.value = await bridge.historyLoad()
+  const [list, done] = await Promise.all([bridge.historyLoad(), bridge.historyStepsLoad()])
+  messages.value = list
+  steps.value = done
   now.value = new Date()
   // 说完的那句已经记进来了，就不用再单独显示
   if (live.value?.phase === 'done' && !live.value.ask) live.value = null
@@ -72,8 +80,70 @@ function send(): void {
   draft.value = ''
   query.value = ''
   live.value = { phase: 'waiting', text: '', status: '', error: '', ask: null }
-  bridge.sayToAila(text) // 她正在说的话会被打断，和在桌面上再说一句一样
+  if (editing.value) {
+    editing.value = false
+    bridge.chatEdit(text) // 换掉你上一句和她后面的回答
+  } else {
+    bridge.sayToAila(text) // 她正在说的话会被打断，和在桌面上再说一句一样
+  }
   void toBottom()
+}
+
+// ---------- 每句话的操作：复制、重说一遍、改一下再发 ----------
+
+/** 刚复制过的那句（按钮上显示「复制好了」一会儿） */
+const copied = ref('')
+let copiedTimer = 0
+async function copyText(key: string, text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text)
+    copied.value = key
+    window.clearTimeout(copiedTimer)
+    copiedTimer = window.setTimeout(() => (copied.value = ''), 1500)
+  } catch {
+    copied.value = ''
+  }
+}
+
+/** 最后一句是她的回答、前面是你的话：能重说一遍 */
+const lastAssistant = computed(() => {
+  const list = messages.value.filter((m) => !m.deleted)
+  const last = list[list.length - 1]
+  return last?.role === 'assistant' && list[list.length - 2]?.role === 'user' ? last.id : ''
+})
+/** 你说的最后一句：能改一下再发 */
+const lastUser = computed(() => [...messages.value].reverse().find((m) => !m.deleted && m.role === 'user')?.id ?? '')
+
+function redo(): void {
+  if (!bridge || replying.value || !lastAssistant.value) return
+  live.value = { phase: 'waiting', text: '', status: '', error: '', ask: null }
+  bridge.chatRedo()
+  void toBottom()
+}
+
+/** 改你上一句：填进输入框，发出去的时候换掉原来那句和她后面的回答 */
+const editing = ref(false)
+async function startEdit(m: StoredMessage): Promise<void> {
+  if (replying.value) return
+  draft.value = m.content
+  editing.value = true
+  await nextTick()
+  input.value?.focus()
+}
+function cancelEdit(): void {
+  editing.value = false
+  draft.value = ''
+}
+
+/** 代码块里的「复制」（markdown.ts 放的固定按钮） */
+function onScrollClick(e: MouseEvent): void {
+  const btn = (e.target as HTMLElement | null)?.closest('.code-copy')
+  const code = btn?.parentElement?.querySelector('code')?.textContent
+  if (!btn || code == null) return
+  void navigator.clipboard.writeText(code).then(() => {
+    btn.textContent = t('复制好了')
+    window.setTimeout(() => (btn.textContent = t('复制')), 1500)
+  })
 }
 
 function onKey(e: KeyboardEvent): void {
@@ -203,7 +273,7 @@ onBeforeUnmount(() => {
       <button class="ghost" :title="t('在桌面上打开对话框（Alt+Shift+A）')" @click="bridge?.openChat()">{{ t('在桌面上说') }}</button>
     </header>
 
-    <div ref="scroller" class="scroll">
+    <div ref="scroller" class="scroll" @click="onScrollClick">
       <div v-if="!bridge" class="empty">{{ t('对话只在桌面版里能用（npm run dev）。') }}</div>
       <div v-else-if="!total && !showLive" class="hello">
         <BrandMark :size="64" />
@@ -219,9 +289,23 @@ onBeforeUnmount(() => {
         <div v-for="m in g.items" :key="m.id" class="msg" :class="m.role">
           <span class="who">{{ m.role === 'user' ? t('你') : t('她') }}</span>
           <!-- eslint-disable-next-line vue/no-v-html -- renderMarkdown 先整段转义，只插固定标签 -->
-          <div v-if="m.role === 'assistant'" class="text md" v-html="renderMarkdown(cleanText(m.content))" />
+          <div v-if="m.role === 'assistant'" class="text md" v-html="renderMarkdown(cleanText(m.content), t('复制'))" />
           <span v-else class="text plain">{{ m.content }}</span>
           <span class="time">{{ timeOf(m.createdAt) }}</span>
+          <details v-if="m.role === 'assistant' && steps[m.id]?.length" class="steps">
+            <summary>{{ t('她做了 {n} 步', { n: steps[m.id].length }) }}</summary>
+            <ol>
+              <li v-for="(s, si) in steps[m.id]" :key="si">
+                {{ s.label }}
+                <a v-for="(l, li) in s.links" :key="li" href="#" :title="l" @click.prevent="bridge?.chatOpenLink(m.id, si, li)">{{ shortLink(l) }}</a>
+              </li>
+            </ol>
+          </details>
+          <div class="acts">
+            <button type="button" @click="copyText(m.id, m.role === 'assistant' ? cleanText(m.content) : m.content)">{{ copied === m.id ? t('复制好了') : t('复制') }}</button>
+            <button v-if="m.id === lastAssistant && !query" type="button" :disabled="replying" @click="redo">{{ t('重说一遍') }}</button>
+            <button v-if="m.id === lastUser && !query" type="button" :disabled="replying" @click="startEdit(m)">{{ t('改一下再发') }}</button>
+          </div>
         </div>
       </section>
 
@@ -229,7 +313,10 @@ onBeforeUnmount(() => {
         <span class="who">{{ t('她') }}</span>
         <div class="text">
           <!-- eslint-disable-next-line vue/no-v-html -- 同上 -->
-          <div v-if="live.text" class="md" v-html="renderMarkdown(cleanText(live.text))" />
+          <div v-if="live.text" class="md" v-html="renderMarkdown(cleanText(live.text), t('复制'))" />
+          <ol v-if="live.steps?.length" class="live-steps">
+            <li v-for="(s, si) in live.steps" :key="si">✓ {{ s.label }}</li>
+          </ol>
           <div v-if="live.status" class="status">{{ live.status }}</div>
           <div v-else-if="live.phase === 'waiting'" class="status">{{ t('在想……') }}</div>
           <div v-if="live.ask" class="ask">
@@ -246,6 +333,10 @@ onBeforeUnmount(() => {
       <div v-if="live?.phase === 'error' && !query" class="error">{{ t('没说完：{why}。可以再说一次。', { why: live.error || t('出错了') }) }}</div>
     </div>
 
+    <div v-if="editing" class="editing">
+      {{ t('在改你上一句：发出去以后会换掉原来那句和她后面的回答') }}
+      <button class="ghost" type="button" @click="cancelEdit">{{ t('不改了') }}</button>
+    </div>
     <footer v-if="bridge" class="composer">
       <textarea
         ref="input"
@@ -401,6 +492,97 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 
+/* 她做了哪几步：收着，点开看 */
+.steps {
+  grid-column: 2;
+  margin-top: -2px;
+  color: var(--ui-muted);
+  font-size: 12.5px;
+}
+
+.steps summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.steps ol,
+.live-steps {
+  margin: 4px 0 2px;
+  padding-left: 20px;
+}
+
+.steps li,
+.live-steps li {
+  margin: 2px 0;
+}
+
+.steps a {
+  margin-left: 8px;
+  color: var(--ui-accent);
+  text-decoration: none;
+  word-break: break-all;
+}
+
+.steps a:hover {
+  text-decoration: underline;
+}
+
+.live-steps {
+  padding-left: 0;
+  list-style: none;
+  color: var(--ui-muted);
+  font-size: 12.5px;
+}
+
+/* 每句话下面的操作：平时淡淡的，鼠标停上去才显出来 */
+.acts {
+  grid-column: 2;
+  display: flex;
+  gap: 12px;
+  margin-top: -2px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.msg:hover .acts,
+.acts:focus-within {
+  opacity: 1;
+}
+
+.acts button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ui-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.acts button:hover:not(:disabled) {
+  color: var(--ui-accent);
+}
+
+.acts button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.editing {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 18px;
+  padding: 6px 10px;
+  border-radius: var(--ui-r);
+  background: var(--ui-sunken);
+  color: var(--ui-muted);
+  font-size: 12.5px;
+}
+
+.editing button {
+  margin-left: auto;
+}
+
 .md :deep(p) {
   margin: 0 0 6px;
 }
@@ -426,12 +608,32 @@ onBeforeUnmount(() => {
 }
 
 .md :deep(pre) {
+  position: relative;
   margin: 8px 0;
   padding: 10px 12px;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-r);
   background: var(--ui-sunken);
   overflow-x: auto;
+}
+
+.md :deep(.code-copy) {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  padding: 1px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-surface, var(--ui-sunken));
+  color: var(--ui-muted);
+  font-size: 11.5px;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.md :deep(pre:hover .code-copy),
+.md :deep(.code-copy:focus) {
+  opacity: 1;
 }
 
 .md :deep(pre code) {

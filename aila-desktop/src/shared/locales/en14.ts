@@ -100,5 +100,13 @@ export const EN14: Record<string, string> = {
   "出方案用的模型": "Planning model",
   "审查用的模型": "Review model",
   "「出方案」那一轮用：想得深一点的推理模型合适；按计划一阶段一阶段做时还用编程的模型": "Used for the planning turn. A deeper reasoning model fits; the stages themselves still use the coding model",
-  "/review 那一轮用：换一家模型来审，更容易看出写代码的那个看漏的地方": "Used for /review. A different model is better at catching what the coding model missed"
+  "/review 那一轮用：换一家模型来审，更容易看出写代码的那个看漏的地方": "Used for /review. A different model is better at catching what the coding model missed",
+  "复制": "Copy",
+  "复制好了": "Copied",
+  "重说一遍": "Say it again",
+  "改一下再发": "Edit and resend",
+  "在改你上一句：发出去以后会换掉原来那句和她后面的回答": "Editing your last message: sending replaces it and her reply after it",
+  "不改了": "Cancel edit",
+  "她做了 {n} 步": "She took {n} steps",
+  "截图太大了": "The screenshot is too large"
 }

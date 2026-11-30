@@ -131,6 +131,7 @@ describe('记忆同步', () => {
         accessToken: async () => 't',
         sync: async () => ({ changes: [], nextSince: 0, hasMore: false, lastSeq: 0 }),
         upload: async () => ({ accepted: [], lastSeq: 0 }),
+        deleteMessage: async () => ({ seq: 0 }),
         putSetting: async () => ({ seq: 0 }),
         putMemory: put,
         deleteMemory: async () => ({ seq: 10 })
