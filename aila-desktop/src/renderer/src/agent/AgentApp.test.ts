@@ -145,6 +145,9 @@ describe('新任务的模型', () => {
     const project = find(picker, (element) => element.tag === 'button' && element.props.title === summary().cwd)!
     await project.props.onClick()
     await settle()
+    expect(fixture.source.create).not.toHaveBeenCalled() // 点项目只是选上，点「开始」才开
+    await byClass(picker, 'start-new').props.onClick()
+    await settle()
     expect(fixture.source.create).toHaveBeenCalledWith(summary().cwd, 'ask', false, null, 'project', 'codex', 'gpt-6-luna', [])
     expect(find(picker, (element) => element.props.role === 'alert')?.text).toBe('项目路径不可用')
   })
@@ -176,6 +179,7 @@ describe('新任务的模型', () => {
     expect(viewText(team)).toContain('Codex')
     expect(viewText(team)).toContain('CodeBuddy')
     await find(picker, (element) => element.tag === 'button' && element.props.title === summary().cwd)!.props.onClick()
+    await byClass(picker, 'start-new').props.onClick()
     await settle()
     expect(fixture.source.create).toHaveBeenLastCalledWith(summary().cwd, 'ask', false, null, 'project', null, '', picks)
     expect(viewText(byClass(root, 'team-roster'))).toContain('主模型先拟分工')
@@ -425,7 +429,7 @@ describe('电脑任务入口', () => {
     }
     vi.mocked(fixture.source.create).mockResolvedValue({ ...computerSession, events: 1 })
     vi.mocked(fixture.source.get).mockResolvedValue(computerSession)
-    await byClass(root, 'computer-start').props.onClick()
+    await byClass(root, 'start-new').props.onClick()
     await settle()
     expect(fixture.source.create).toHaveBeenCalledWith(undefined, 'ask', false, null, 'computer', null, '', [])
     expect(viewText(byClass(root, 'proj'))).toContain('电脑')
@@ -472,5 +476,50 @@ describe('电脑任务入口', () => {
     await settle()
     expect(viewText(byClass(root, 'stage-line'))).toContain('第 1/2 阶段：列出文件')
     expect(viewText(byClass(root, 'plan-card'))).toContain('做到第 1/2 阶段')
+  })
+})
+
+describe('一句话开任务', () => {
+  it('写下要做什么、打 @项目名 选项目，回车就开任务并把这句话发出去（@ 去掉）', async () => {
+    const other = { ...summary(), id: 's2', cwd: 'D:/work/shop', title: '别的任务', running: false }
+    vi.mocked(fixture.source.list).mockResolvedValue([summary(), other])
+    const created = { ...summary(), id: 'new1', cwd: 'D:/work/shop', running: false, events: 1 }
+    vi.mocked(fixture.source.create).mockResolvedValue(created)
+    const original = fixture.source.get
+    fixture.source.get = vi.fn(async (sid: string) => (sid === 'new1' ? { ...created, events: [{ type: 'start', seq: 0, mode: 'ask' }] } : original(sid))) as typeof original
+    await debug.open('s1') // 刷新一下列表，最近的项目里有 shop
+    await settle()
+    byClass(root, 'new').props.onClick()
+    await settle()
+    const picker = byClass(root, 'picker')
+    const goal = byClass(picker, 'goal')
+    goal.props['onUpdate:modelValue']('@shop 给购物车加个打折函数')
+    await settle()
+    const chosen = find(picker, (el) => el.tag === 'button' && el.props.title === 'D:/work/shop')!
+    expect(chosen.props['aria-checked']).toBe(true)
+    const prevent = vi.fn()
+    goal.props.onKeydown({ key: 'Enter', shiftKey: false, isComposing: false, preventDefault: prevent, stopPropagation: vi.fn() })
+    await settle()
+    expect(prevent).toHaveBeenCalled()
+    expect(fixture.source.create).toHaveBeenCalledWith('D:/work/shop', 'ask', false, null, 'project', null, '', [])
+    await settle()
+    expect(fixture.source.send).toHaveBeenCalledWith('new1', '给购物车加个打折函数')
+  })
+
+  it('没写要做什么：只开任务，不发消息；其余选项收在「更多选项」里，标题后写着现在用的', async () => {
+    const created = { ...summary(), id: 'new2', running: false, events: 1 }
+    vi.mocked(fixture.source.create).mockResolvedValue(created)
+    const original = fixture.source.get
+    fixture.source.get = vi.fn(async (sid: string) => (sid === 'new2' ? { ...created, events: [{ type: 'start', seq: 0, mode: 'ask' }] } : original(sid))) as typeof original
+    await debug.open('s1')
+    await settle()
+    byClass(root, 'new').props.onClick()
+    await settle()
+    const picker = byClass(root, 'picker')
+    expect(viewText(byClass(picker, 'more-summary'))).toContain('花费不限')
+    await byClass(picker, 'start-new').props.onClick()
+    await settle()
+    expect(fixture.source.create).toHaveBeenCalledWith(summary().cwd, 'ask', false, null, 'project', null, '', [])
+    expect(fixture.source.send).not.toHaveBeenCalled()
   })
 })
