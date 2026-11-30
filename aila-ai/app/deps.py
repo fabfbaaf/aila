@@ -198,9 +198,21 @@ def _load(kind: str, build: Any) -> Any:
         log.info("模型（%s）加载完成，%.1f 秒", kind, time.perf_counter() - t0)
         return obj
     except Exception as err:  # 缺模型、配置写错：这项功能不可用，但服务照常启动
-        status[kind] = str(err)
+        status[kind] = load_error_text(kind, err)
         log.warning("模型（%s）加载失败：%s", kind, err)
         return None
+
+
+VOICE_MODEL_MISSING = "还没下载语音模型（或者模型文件不全）：去设置 → 语音点「下载语音模型」。"
+
+
+def load_error_text(kind: str, err: Exception) -> str:
+    """模型加载失败时给人看的话：缺语音模型文件就直说怎么办（原始报错是英文加一长串路径，记在日志里）"""
+    text = str(err)
+    missing = isinstance(err, FileNotFoundError) or any(s in text for s in ("doesn't exist", "does not exist", "No such file"))
+    if missing and kind in ("tts", "ears"):
+        return VOICE_MODEL_MISSING
+    return text
 
 
 # ---------- 语音 ----------

@@ -150,7 +150,7 @@ export class ServiceKeeper {
   private launch(generation: number): void {
     if (!this.current(generation)) return
     const command = this.deps.command()
-    if (!command) { this.set('missing', MISSING); return }
+    if (!command) { this.set('missing', tm(MISSING)); return }
     this.startupAt = this.deps.now()
     this.missed = 0
     this.set('starting')

@@ -160,7 +160,7 @@ const serviceKeeper = createServiceKeeper({
     // AI 服务刚起来：把记忆推过去一次（它重启、换了数据目录也能对上）
     if (up && servicePhase !== 'ready' && servicePhase !== 'external') {
       if (account) void recoverThenPushFacts(account)
-      pushLanguage()
+      void pushLanguage()
     }
     servicePhase = state.phase
   }
@@ -287,8 +287,8 @@ function applyLanguage(): void {
 }
 
 /** 告诉 AI 服务（她用哪种语言回答）；服务没开也没关系，服务起来时会再推一次 */
-function pushLanguage(): void {
-  void putAiSettings(AI_URL, { language: mainLang() }).catch(() => undefined)
+function pushLanguage(): Promise<void> {
+  return putAiSettings(AI_URL, { language: mainLang() }).then(() => undefined, () => undefined)
 }
 
 // ---------- 检查更新（shared/update.ts） ----------
@@ -1578,13 +1578,14 @@ function registerIpc(): void {
   ipcMain.handle('ai:settings', () => getAiSettings(AI_URL))
   // 界面语言：谁都能读；只有主窗口能改，改了通知所有窗口、重画托盘菜单、告诉 AI 服务
   ipcMain.handle('lang:get', () => ({ pref: loadSettings().language ?? 'auto', lang: mainLang() }))
-  ipcMain.handle('lang:set', (e, pref: unknown) => {
+  ipcMain.handle('lang:set', async (e, pref: unknown) => {
     if (!fromMainWindow(e) || !isLangPref(pref)) return null
     saveSettings({ ...loadSettings(), language: pref })
     applyLanguage()
+    // 先告诉 AI 服务再通知各窗口：窗口一收到就按新语言重新取服务端写的文字（任务进度、本机 Agent 的提示）
+    await pushLanguage()
     broadcast('lang:changed', mainLang())
     updateTray()
-    pushLanguage()
     return { pref, lang: mainLang() }
   })
   ipcMain.handle('ai:settings:put', async (e, update: AiSettingsUpdate) => {

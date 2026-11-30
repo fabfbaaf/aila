@@ -2,8 +2,8 @@
 /**
  * 设置 → 编程 →「本机 Agent」：检测已安装的命令行工具，并给未检测到的工具显示官方安装地址。
  */
-import { t } from '../../i18n'
-import { computed, onMounted, ref } from 'vue'
+import { lang, t } from '../../i18n'
+import { computed, onMounted, ref, watch } from 'vue'
 import type { AgentEngine, LocalAgentInfo } from '../../../../shared/agent'
 import { agentInstallUrl } from '../../../../shared/agentInstall'
 import { bridge } from '../../platform/bridge'
@@ -71,6 +71,8 @@ async function install(): Promise<void> {
 const needsAdapter = (): boolean => agents.value.some((a) => a.path && !a.native && !a.adapter)
 
 onMounted(check)
+// 换了界面语言：不能用的原因和办法是 AI 服务按语言写的，重新问一遍
+watch(lang, () => void check())
 </script>
 
 <template>

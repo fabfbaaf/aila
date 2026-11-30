@@ -7,7 +7,7 @@
  * 长任务：「出方案」（或者输入 /plan 目标）让她先只读地交一份分阶段的计划，你批准后一阶段一阶段做下去；
  * 计划和进度从日志推出来（plan.ts），右边有计划进度和「接着做」。
  */
-import { t as tr, t as tr2, localized, joinList } from '../i18n'
+import { t as tr, t as tr2, lang, localized, joinList } from '../i18n'
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { MAX_COLLABORATORS, agentModes, MODE_HINTS as MODE_HINTS_RAW, MODE_LABELS as MODE_LABELS_RAW, type AgentCommandList, type AgentKind, type AgentLedger, type AgentMemoryNote, type AgentMode, type AgentSessionSummary, type AgentEngine, type EngineOption, type ModelGroup } from '../../../shared/agent'
 const MODE_LABELS = localized(MODE_LABELS_RAW)
@@ -1114,6 +1114,13 @@ function scrollToBottom(): void {
 }
 
 const endMark: Record<string, string> = { done: '✓', error: '✗' }
+
+// 换了界面语言：服务端拼好的文字（工具进度、上下文账本、本机 Agent 的提示）按新语言重新取一遍
+watch(lang, () => {
+  void refreshList()
+  void loadModels()
+  if (current.value) void open(current.value.id)
+})
 
 onMounted(async () => {
   window.addEventListener('keydown', onKey)

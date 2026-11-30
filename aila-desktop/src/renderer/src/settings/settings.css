@@ -82,6 +82,8 @@
   line-height: 1.5;
 }
 
+/* 没写 type 的输入框也是文字框：以前漏了，形象、手机、资料里有几个是浏览器默认的灰框 */
+.settings-scope input:not([type]),
 .settings-scope input[type='text'],
 .settings-scope input[type='password'],
 .settings-scope input[type='email'],

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { t } from '../../i18n'
-import { onActivated, ref } from 'vue'
+import { lang, t } from '../../i18n'
+import { onActivated, ref, watch } from 'vue'
 import { CHAT_BRAINS, type AiSettings, type AiSettingsUpdate, type ChatBrain } from '../../../../shared/settings'
 import type { EngineOption, LocalAgentInfo } from '../../../../shared/agent'
 import { bridge } from '../../platform/bridge'
@@ -34,6 +34,8 @@ async function loadAgents(): Promise<void> {
     ? res.data.filter((a) => (CHAT_BRAINS as readonly string[]).includes(a.id))
     : []
 }
+// 换了界面语言：本机 Agent 不能用的原因按新语言重新取
+watch(lang, () => void loadAgents())
 // 选了本机 Agent 当大脑：它有哪些模型（它要先起来，几秒）
 const brainModel = ref('')
 const brainModels = ref<EngineOption['choices']>([])
