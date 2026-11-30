@@ -39,7 +39,10 @@ def test_what_the_phone_may_approve() -> None:
     assert not phone_can_answer(*confirm_events("mcp__db__drop", "mcp"))
     events, confirm = confirm_events("edit_file", "edit", path="a.py")
     events[0]["kind"] = "computer"
-    assert not phone_can_answer(events, confirm)  # 电脑任务：只在电脑上
+    assert phone_can_answer(events, confirm)  # 电脑任务（远程控制电脑）：改普通文件手机上能同意
+    events, confirm = confirm_events("run_command", "command", command="Remove-Item -Recurse -Force C:/Users")
+    events[0]["kind"] = "computer"
+    assert not phone_can_answer(events, confirm)  # 危险的还是只在电脑上
 
 
 def wait_for(client: TestClient, path: str, auth: dict[str, str], pred: Any, seconds: float = 10) -> dict[str, Any]:

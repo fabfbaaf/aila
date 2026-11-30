@@ -147,7 +147,8 @@ $('chatSend').onclick = async () => {
       if (ev.type === 'text') { reply += ev.text; bubble.textContent = reply; status.textContent = '' }
       else if (ev.type === 'status') status.textContent = ev.text
       else if (ev.type === 'confirm') box.append(chatConfirm(ev))
-      else if (ev.type === 'agent_task') box.append(el('div', 'status', '她开了一个编程任务，在「任务」里能看。'))
+      else if (ev.type === 'agent_task') box.append(el('div', 'status', '她开了一个任务，做完、卡住、要你同意时会在这里说。'))
+      else if (ev.type === 'image') box.append(shot(ev))
       else if (ev.type === 'error') box.append(el('div', 'err', ev.message || '出错了。'))
       box.scrollTop = box.scrollHeight
     })
@@ -160,6 +161,26 @@ $('chatSend').onclick = async () => {
   saveHistory()
   chatting = false
   $('chatSend').disabled = false
+}
+
+/** 她截的电脑屏幕（screen_look）：只认 JPEG / PNG 的 base64，不存进聊天记录（太大） */
+function shot(ev) {
+  if (!/^image\/(jpeg|png)$/.test(ev.mime || '') || !/^[A-Za-z0-9+/=]+$/.test(ev.data || '')) return el('div', 'err', '截图格式不对。')
+  const img = document.createElement('img')
+  img.className = 'shot'
+  img.alt = ev.alt || '电脑屏幕'
+  img.src = `data:${ev.mime};base64,${ev.data}`
+  img.onclick = () => window.open(img.src, '_blank')
+  return img
+}
+
+/** 任务有动静（做完、卡住、等你同意）：在对话里她说一句，也记进聊天记录（接着问「那个再改改」她知道说的是哪个） */
+function noticeToChat(n) {
+  const line = `「${n.title || '任务'}」${n.text}`
+  if (history.length && history[history.length - 1].content === line) return
+  history.push({ role: 'assistant', content: line })
+  saveHistory()
+  if (!$('chat').classList.contains('hidden') && !chatting) renderHistory()
 }
 
 /** 她要确认的操作（对话里的，比如在电脑的浏览器里打开网页）：要做的事由她那边的代码列出来 */
@@ -315,6 +336,7 @@ function banner(n) {
   b.onclick = () => { b.remove(); openDetail(n.sid) }
   document.body.append(b)
   if (navigator.vibrate) navigator.vibrate(n.kind === 'confirm' ? [120, 80, 120] : 150)
+  noticeToChat(n)
   setTimeout(() => b.remove(), 15000)
   if (!$('tasks').classList.contains('hidden')) loadTasks()
 }

@@ -4,7 +4,10 @@
 - 直接调本机服务里同样的函数（聊天、编程任务的 Runtime），不经过本机接口，所以不碰 LocalOnly
 - 开任务只能在你登记过、做过任务的项目里开（手机不能随便指一个文件夹），权限固定「先问再改」
 - 编程任务要你同意的操作：改文件、普通命令、网页操作手机上能同意或拒绝（给你看的 diff、命令是代码生成的那份）；
-  危险命令、读可能存着密钥的文件、外部工具（MCP）、电脑任务只能在电脑上点；手机上没有「以后都允许」
+  危险命令、读可能存着密钥的文件、外部工具（MCP）只能在电脑上点；手机上没有「以后都允许」
+- 电脑任务（远程控制电脑）：普通命令、改普通文件手机上能同意；电脑上的危险命令、受保护位置只能在电脑上点
+- 手机上的聊天能管任务（tools/tasks.py：问进度、接着做、停下、回答确认、看屏幕），聊天请求里设上 FROM_PHONE，
+  这些操作记一笔，桌面上她身上显示「手机在远程操作」
 - 聊天里她要确认的操作（比如在电脑的浏览器里打开网页）手机上能回答：那是你在手机上和她说的话
 - 不加跨域头：只有这个门自己发的手机页面能用；页面带 CSP，只认自己的脚本
 """
@@ -19,7 +22,8 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from ..runtime.permissions import dangerous, mentions_secret
+from ..runtime.permissions import computer_dangerous, dangerous, mentions_secret
+from ..tools.tasks import FROM_PHONE
 from ..runtime.runner import Runtime, RuntimeError_
 from ..runtime.session import Event
 from ..sse import with_heartbeat
@@ -95,9 +99,14 @@ def _call_args(events: list[Event], call_id: str) -> dict[str, Any]:
 
 def phone_can_answer(events: list[Event], confirm: Event) -> bool:
     """这个确认能不能在手机上回答（危险的、碰密钥的只能在电脑上）"""
-    if events and events[0].get("kind") == "computer":
-        return False  # 电脑任务在你这台电脑上到处动：只在电脑上同意
     kind = str(confirm.get("kind", ""))
+    if events and events[0].get("kind") == "computer":
+        # 电脑任务（远程控制电脑）：普通命令、改普通文件可以在手机上同意；危险的、受保护位置的只在电脑上
+        if kind == "command":
+            command = str(_call_args(events, str(confirm.get("call_id", ""))).get("command", ""))
+            return (bool(command.strip()) and not dangerous(command) and not computer_dangerous(command)
+                    and not mentions_secret(command) and "受保护" not in str(confirm.get("reason", "")))
+        return kind == "edit"
     if kind in DESK_ONLY_KINDS:
         return False
     if kind == "command":
@@ -174,6 +183,7 @@ def create_gateway(store: PhoneStore, runtime: Callable[[], Runtime], chat: Chat
     async def phone_chat(req: ChatIn, _: Device = Depends(device)) -> StreamingResponse:
         if req.messages[-1].role != "user":
             raise HTTPException(422, "最后一条必须是你说的话。")
+        FROM_PHONE.set(True)  # 聊天里管任务、看屏幕：记一笔「手机在远程操作」（tools/tasks.py）
         return await chat([m.model_dump() for m in req.messages])
 
     @app.post("/api/chat/confirm")

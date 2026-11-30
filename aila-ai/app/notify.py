@@ -84,8 +84,11 @@ class Notifier:
     """看编程任务的事件，该告诉你的时候告诉你"""
 
     def __init__(self, enabled: Callable[[], bool], push: Callable[[], tuple[str, str]], title_of: Callable[[str], str],
-                 sender: Callable[[str, str, str, str], Awaitable[None]]) -> None:
+                 sender: Callable[[str, str, str, str], Awaitable[None]],
+                 detail_of: Callable[[str], str] | None = None) -> None:
         self.enabled = enabled
+        # 手机页面上的提醒多说一句（改了几个文件、测试过没过），代码从日志整理；推到通知栏的不带
+        self.detail_of = detail_of
         self.push = push  # （哪家，地址）
         self.title_of = title_of
         self.sender = sender
@@ -104,7 +107,16 @@ class Notifier:
         elif kind == "turn_end":
             text = END_TEXT.get(str(event.get("reason", "")))
             if text:  # 你自己打断的、拒绝的不用告诉你
-                self.notice("end", sid, text, text)
+                detail = ""
+                if self.detail_of is not None:
+                    try:
+                        detail = self.detail_of(sid)
+                    except Exception:
+                        detail = ""
+                self.notice("end", sid, f"{text}：{detail}" if detail else text, text)
+        elif kind == "plan_pause" and event.get("reason") not in ("stopped",):
+            text = f"计划停在第 {int(event.get('stage', 0)) + 1} 阶段：{str(event.get('text', ''))[:120]}"
+            self.notice("pause", sid, text, "计划停下了，等你看一眼")
 
     def notice(self, kind: str, sid: str, text: str, push: str) -> None:
         now = time.monotonic()

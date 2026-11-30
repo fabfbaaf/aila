@@ -58,6 +58,8 @@ const screenLocated = ref<LocatedError | null>(null)
 const watching = ref(false)
 /** 几个编程任务在等你确认（主进程隔一会儿数一次） */
 const waitingTasks = ref(0)
+/** 手机刚才远程做了什么（两分钟内） */
+const phoneRemote = ref('')
 /** 到点的提醒（气泡里「知道了 / 10 分钟后再提醒」） */
 const reminderAsk = ref<{ reminder: Reminder; late: boolean } | null>(null)
 /** 拖到她身上的文件：「讲讲它 / 交给任务页 / 算了」 */
@@ -1001,6 +1003,7 @@ onMounted(async () => {
       }),
       bridge.onModelLoaded((data) => void useModel(data)),
       bridge.onAgentWaiting((n) => (waitingTasks.value = Number.isInteger(n) && n > 0 ? n : 0)),
+      bridge.onPhoneRemote((text) => (phoneRemote.value = typeof text === 'string' ? text.slice(0, 80) : '')),
       bridge.onModelBuiltin(() => void loadBuiltin(true)),
       bridge.onChatOpen(() => void openChat()),
       bridge.onVoiceMenu(onVoiceMenu),
@@ -1146,6 +1149,7 @@ onBeforeUnmount(() => {
       <ChatInput v-if="chatOpen" ref="chatInput" @send="onSend" @close="closeChat" />
     </div>
     <!-- 开着「留意屏幕上的报错」时一直显示：她在看 -->
+    <div v-if="phoneRemote" class="phone-remote">{{ t('手机在远程操作：{what}', { what: phoneRemote }) }}</div>
     <div v-if="waitingTasks" class="waiting-tasks" :class="{ lifted: watching }">{{ t('{n} 个任务等你确认', { n: waitingTasks }) }}</div>
     <div v-if="watching" class="watching" :title="t('正在留意屏幕上的报错（只看写代码的窗口）')">{{ t('● 正在看屏幕') }}</div>
     <input ref="fileInput" type="file" accept=".vrm" hidden @change="onFile" />
@@ -1310,6 +1314,24 @@ body,
   justify-content: flex-end;
   align-items: center;
   gap: 8px;
+  pointer-events: none;
+}
+
+.phone-remote {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 92%;
+  overflow: hidden;
+  padding: 2px 10px;
+  border-radius: 9px;
+  background: rgba(200, 60, 60, 0.85);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   pointer-events: none;
 }
 

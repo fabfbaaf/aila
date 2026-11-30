@@ -47,6 +47,7 @@ from .tools import Skill, SkillRegistry
 from .tools.browser import browse_skill, browser_skill
 from .tools.code import code_skill
 from .tools.coding import coding_skill
+from .tools.tasks import desktop_jpeg, tasks_skill
 from .tools.computer import computer_skill, computer_task_skill
 from .tools.reminders import reminder_skill
 from .tools.mcp import McpHub, load_config
@@ -331,6 +332,12 @@ def get_browser() -> BrowserSession:
     return BrowserSession(settings.data_dir / "browser", make_resolver(http_client))
 
 
+def _phone_can_answer(events: list, confirm: dict) -> bool:
+    from .phone.gateway import phone_can_answer
+
+    return phone_can_answer(events, confirm)
+
+
 @lru_cache
 def get_registry() -> SkillRegistry:
     search = search_provider()
@@ -340,6 +347,7 @@ def get_registry() -> SkillRegistry:
         browser_skill(), browse_skill(get_browser()), coding_skill(lambda: get_runtime()), reminder_skill(),
         computer_skill(), computer_task_skill(lambda: get_runtime()), x_browser_skill(get_browser()),
         guide_skill(lambda: get_runtime()),
+        tasks_skill(lambda: get_runtime(), _phone_can_answer, desktop_jpeg),
         android_skill(lambda: get_android_session(), android_ready),
         schedule_skill(lambda: get_schedules(), lambda: get_runtime().find_project("")),
         calendar_skill(lambda: get_calendar()), mail_skill(lambda c, u, d: read_mail(c, u, d), lambda: mail_ready()),
@@ -489,8 +497,14 @@ def get_notifier() -> "Notifier":
         session = get_runtime().store.get(sid)
         return session.title if session else ""
 
+    def detail_of(sid: str) -> str:
+        from .tools.tasks import end_detail
+
+        session = get_runtime().store.get(sid)
+        return end_detail(session) if session else ""
+
     return Notifier(lambda: get_phone().enabled, lambda: (get_phone().push_kind, get_phone().push_url), title_of,
-                    lambda kind, url, title, text: send_push(http_client, kind, url, title, text))
+                    lambda kind, url, title, text: send_push(http_client, kind, url, title, text), detail_of)
 
 
 async def apply_phone() -> None:

@@ -352,6 +352,11 @@ export function getAgendaToday(aiUrl: string): Promise<AiResult<AgendaList>> {
 }
 
 /** 接下来几分钟内开始的会（会前提醒） */
+/** 手机刚才远程做了什么（两分钟内；没有是 null）：桌面上她身上显示「手机在远程操作」 */
+export function getPhoneRemote(aiUrl: string): Promise<AiResult<{ remote: { at: number; text: string } | null }>> {
+  return attempt(async () => json(await fetch(`${aiUrl}/phone/remote`, { signal: AbortSignal.timeout(10000) })))
+}
+
 export function getAgendaUpcoming(aiUrl: string, minutes = 10): Promise<AiResult<AgendaList>> {
   return attempt(async () => json<AgendaList>(await fetch(`${aiUrl}/agenda/upcoming?minutes=${minutes}`, { signal: AbortSignal.timeout(20000) })))
 }
