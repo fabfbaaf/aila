@@ -220,7 +220,9 @@ def tasks_skill(runtime: Callable[[], Runtime], can_answer: Callable[[list, dict
         if not runtime().confirms.answer(str(pending["id"]), approve, False):  # 聊天里没有「以后都不用问」
             return "这个确认已经结束了（可能在电脑上点过了）。"
         remote.mark(f"{'同意' if approve else '拒绝'}了「{session.title}」的一个操作")
-        return f"{'同意' if approve else '拒绝'}了，「{session.title}」接着做。"
+        if approve:
+            return f"同意了，「{session.title}」已经接着做了，用户不用再点。做完、要再同意别的时会在这里说。"
+        return f"拒绝了，「{session.title}」不做这一步了。"
 
     async def shot(args: dict[str, Any]) -> str:
         if screenshot is None:
