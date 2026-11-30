@@ -17,6 +17,7 @@ import { Transcript, endStats, endText, engineUsageLine, type EndItem, type Tool
 import { renderMarkdown } from './markdown'
 import { newTaskRequest } from '../shell/intents'
 import { createAgentSource, type ProjectChoice } from './source'
+import { LAST_MODE, LAST_PROJECT, defaultProject, lastMode, mentionedProject, modeToRemember, stripMention } from './quickTask'
 import { buildTrace } from './trace'
 import LedgerPanel from './LedgerPanel.vue'
 import ToolCard from './ToolCard.vue'
@@ -72,7 +73,20 @@ const picking = ref(false)
 // 主窗口 Ctrl+K 里点了「开新任务」
 watch(newTaskRequest, () => (picking.value = true))
 const projects = ref<ProjectChoice[]>([])
-const newMode = ref<AgentMode>('ask')
+function readStore(key: string): string | null {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+function writeStore(key: string, value: string): void {
+  try { localStorage.setItem(key, value) } catch { /* 存不了就下次再选 */ }
+}
+// 开新任务（quickTask.ts）：先写一句要她做什么，项目默认上次那个；权限默认上次的（「全部放开」不记）
+const newMode = ref<AgentMode>(lastMode(readStore(LAST_MODE), agentModes('project')))
+const newGoal = ref('')
+const newPath = ref('')
+const goalInput = ref<HTMLTextAreaElement>()
+const moreOpen = ref(false)
+/** 「选择其他文件夹…」选的：不在最近的列表里，放在最前面 */
+const otherChoice = ref<ProjectChoice | null>(null)
 const newKind = ref<AgentKind>('project')
 const creating = ref(false)
 const newModes = computed(() => agentModes(newKind.value))
@@ -434,6 +448,42 @@ const choices = computed<ProjectChoice[]>(() => {
   }
   return out.slice(0, 12)
 })
+/** 弹窗里列的项目：另选的文件夹放最前面 */
+const pickerChoices = computed<ProjectChoice[]>(() => {
+  const other = otherChoice.value
+  if (!other) return choices.value
+  const key = other.path.toLowerCase()
+  return [other, ...choices.value.filter((c) => c.path.toLowerCase() !== key)]
+})
+const samePath = (a: string, b: string): boolean => a.toLowerCase().replace(/[\\/]+$/, '') === b.toLowerCase().replace(/[\\/]+$/, '')
+// 打开弹窗：项目默认上次那个，光标放在「要她做什么」里
+watch(picking, (open) => {
+  if (!open) return
+  newTaskError.value = ''
+  void source.projects().then((p) => (projects.value = p)) // 刚在别处登记的项目也列出来
+  if (!newPath.value || !pickerChoices.value.some((c) => samePath(c.path, newPath.value))) {
+    newPath.value = defaultProject(pickerChoices.value, readStore(LAST_PROJECT))
+  }
+  void nextTick(() => goalInput.value?.focus())
+})
+// 最近的项目晚一点才拿到：那时还没选就补上默认的
+watch(pickerChoices, (list) => {
+  if (picking.value && !newPath.value) newPath.value = defaultProject(list, readStore(LAST_PROJECT))
+})
+// 话里打了「@项目名」：选上那个项目
+watch(newGoal, (goal) => {
+  const hit = mentionedProject(goal, pickerChoices.value)
+  if (hit) newPath.value = hit.path
+})
+/** 「更多选项」收起时，标题后面写着现在用的是什么 */
+const newSummary = computed(() => [
+  newKind.value === 'computer' ? tr('操作电脑') : '',
+  MODE_LABELS[newMode.value],
+  newKind.value === 'project' && newIsolate.value ? tr('在新分支上做') : '',
+  newPlan.value ? tr('先出方案再动手') : '',
+  newKind.value === 'project' && newCollaborators.value.length ? tr('{n} 个协作者', { n: newCollaborators.value.length }) : '',
+  newBudget.value.trim() ? tr('花费上限 {v} 元', { v: newBudget.value.trim() }) : tr('花费不限')
+].filter(Boolean).join(' · '))
 
 // ---------- 会话 ----------
 
@@ -546,18 +596,22 @@ async function open(sid: string): Promise<void> {
   }
 }
 
-async function startNew(path?: string): Promise<void> {
-  if (creating.value) return
+async function startNew(path?: string): Promise<boolean> {
+  if (creating.value) return false
   error.value = ''
   newTaskError.value = ''
   if (newKind.value === 'project' && selectedModelProblem.value) {
     newTaskError.value = selectedModelProblem.value
-    return
+    return false
   }
   newBudgetError.value = ''
   let budget: number | null
   try { budget = parseBudget(newBudget.value) }
-  catch (err) { newBudgetError.value = (err as Error).message; return }
+  catch (err) {
+    newBudgetError.value = (err as Error).message
+    moreOpen.value = true // 花费上限在「更多选项」里：打开让你看到哪里不对
+    return false
+  }
   creating.value = true
   try {
     const computer = newKind.value === 'computer'
@@ -566,13 +620,45 @@ async function startNew(path?: string): Promise<void> {
     const s = await source.create(computer ? undefined : path, mode, computer ? false : newIsolate.value, budget, newKind.value,
       computer ? null : newEngine.value || null, computer ? '' : newPick.value.value, collaborators)
     if (!computer) rememberPick(newPick.value)
+    if (!computer && path) writeStore(LAST_PROJECT, path)
+    const keep = modeToRemember(mode)
+    if (!computer && keep) writeStore(LAST_MODE, keep)
     await refreshList()
     await open(s.id)
     planNext.value = newPlan.value && !collaborators.length
+    return true
   } catch (err) {
     newTaskError.value = (err as Error).message
+    return false
   } finally {
     creating.value = false
+  }
+}
+
+/** 弹窗里点「开始」：开任务，写了要做什么就直接发出去（勾了「先出方案」就是出方案） */
+async function startQuick(): Promise<void> {
+  const computer = newKind.value === 'computer'
+  if (!computer && !newPath.value) {
+    newTaskError.value = tr('先选一个项目，或者「选择其他文件夹…」')
+    return
+  }
+  const goal = computer ? newGoal.value.trim() : stripMention(newGoal.value, mentionedProject(newGoal.value, pickerChoices.value))
+  if (!(await startNew(computer ? undefined : newPath.value))) return
+  newGoal.value = ''
+  if (goal) {
+    text.value = goal
+    send()
+  }
+}
+
+function onGoalKey(e: KeyboardEvent): void {
+  if (e.key === 'Escape') {
+    if (!creating.value) picking.value = false
+    return
+  }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault()
+    void startQuick()
   }
 }
 
@@ -582,9 +668,12 @@ function changedBudget(sid: string): void {
   else void refreshList()
 }
 
+/** 选一个不在列表里的文件夹：选上它，点「开始」才开 */
 async function pickOther(): Promise<void> {
   const path = await source.pickFolder()
-  if (path) await startNew(path)
+  if (!path) return
+  otherChoice.value = { name: basename(path), path }
+  newPath.value = path
 }
 
 // ---------- 搜索、改名、删除 ----------
@@ -1620,11 +1709,38 @@ onBeforeUnmount(() => {
     <div v-if="picking" class="overlay" @click.self="!creating && (picking = false)">
       <div class="picker">
         <h2>{{ tr('开一个新任务') }}</h2>
-        <fieldset class="task-kinds" :disabled="creating" @keydown.stop>
-          <legend>{{ tr('在哪里做？') }}</legend>
-          <label :class="{ on: newKind === 'project' }"><input v-model="newKind" type="radio" value="project" name="task-kind" />{{ tr('在项目里编程') }}</label>
-          <label :class="{ on: newKind === 'computer' }"><input v-model="newKind" type="radio" value="computer" name="task-kind" />{{ tr('不选项目，操作电脑') }}</label>
-        </fieldset>
+        <textarea
+          ref="goalInput"
+          v-model="newGoal"
+          class="goal"
+          rows="3"
+          :disabled="creating"
+          :aria-label="tr('要她做什么')"
+          :placeholder="newKind === 'computer'
+            ? tr('要她在电脑上做什么？（可以先不写，开了再说）')
+            : tr('要她做什么？（可以先不写，开了再说；打 @项目名 也能选项目）')"
+          @keydown.stop="onGoalKey"
+        />
+        <div v-if="newKind === 'project'" class="choices">
+          <p class="choices-title">{{ tr('在哪个项目里做') }}</p>
+          <div class="project-chips" role="radiogroup" :aria-label="tr('在哪个项目里做')">
+            <button
+              v-for="p in pickerChoices"
+              :key="p.path"
+              type="button"
+              class="choice"
+              role="radio"
+              :class="{ on: samePath(p.path, newPath) }"
+              :aria-checked="samePath(p.path, newPath)"
+              :title="p.path"
+              :disabled="creating"
+              @click="newPath = p.path"
+            >
+              <b>{{ p.name }}</b><span>{{ p.path }}</span>
+            </button>
+            <button type="button" class="choice other" :disabled="creating" @click="pickOther">{{ tr('选择其他文件夹…') }}</button>
+          </div>
+        </div>
         <div v-if="newKind === 'project'" class="new-model" @keydown.stop>
           <span>{{ tr('主模型') }}</span>
           <ModelPicker
@@ -1642,6 +1758,13 @@ onBeforeUnmount(() => {
           />
           <p v-if="modelProblem || selectedModelProblem" class="model-problem" role="status">{{ modelProblem || selectedModelProblem }}</p>
         </div>
+        <details class="more-options" :open="moreOpen" @toggle="moreOpen = ($event.target as HTMLDetailsElement).open">
+          <summary>{{ tr('更多选项') }}<span class="more-summary">{{ newSummary }}</span></summary>
+        <fieldset class="task-kinds" :disabled="creating" @keydown.stop>
+          <legend>{{ tr('在哪里做？') }}</legend>
+          <label :class="{ on: newKind === 'project' }"><input v-model="newKind" type="radio" value="project" name="task-kind" />{{ tr('在项目里编程') }}</label>
+          <label :class="{ on: newKind === 'computer' }"><input v-model="newKind" type="radio" value="computer" name="task-kind" />{{ tr('不选项目，操作电脑') }}</label>
+        </fieldset>
         <fieldset v-if="newKind === 'project'" class="new-team" :disabled="creating" @keydown.stop>
           <legend>{{ tr('协作者') }}</legend>
           <p class="dim">{{ tr('可加最多四个本机模型。主模型按名单分工，你确认后并行开工。') }}</p>
@@ -1694,18 +1817,16 @@ onBeforeUnmount(() => {
         </div>
         <p v-if="newKind === 'computer'" class="dim">{{ tr('从你的用户目录开始，通过命令和脚本操作。没有自动权限；危险命令和受保护位置每次都要问。批量操作先列方案，移动、改名等命令无法靠「撤销这一轮」恢复。') }}</p>
         <p v-else class="dim">{{ tr('她只在这个文件夹里读写；删除、推送这类危险命令不管哪种模式都会先问你。') }}</p>
-        <!-- 上面的选项先选好；点项目就开始，所以项目放在最后 -->
-        <div v-if="newKind === 'project'" class="choices">
-          <p class="choices-title">{{ creating ? tr('正在开任务…') : tr('在哪个项目里做？点一下就开始') }}</p>
-          <button v-for="p in choices" :key="p.path" class="choice" :title="p.path" :disabled="creating" @click="startNew(p.path)">
-            <b>{{ p.name }}</b><span>{{ p.path }}</span>
-          </button>
-          <button class="choice other" :disabled="creating" @click="pickOther">{{ tr('选择其他文件夹…') }}</button>
-        </div>
+        </details>
         <p v-if="error" class="budget-error" role="alert">{{ error }}</p>
         <p v-if="newTaskError" class="budget-error" role="alert">{{ newTaskError }}</p>
-        <button v-if="newKind === 'computer'" class="new computer-start" :disabled="creating" @click="startNew()">{{ creating ? tr('正在开任务…') : tr('开电脑任务') }}</button>
-        <button class="ghost" :disabled="creating" @click="picking = false">{{ tr('取消') }}</button>
+        <div class="picker-actions">
+          <button type="button" class="new start-new" :disabled="creating" @click="startQuick">
+            {{ creating ? tr('正在开任务…') : newKind === 'computer' ? tr('开电脑任务') : tr('开始') }}
+          </button>
+          <button type="button" class="ghost" :disabled="creating" @click="picking = false">{{ tr('取消') }}</button>
+          <span class="dim keys">{{ tr('Enter 开始 · Shift+Enter 换行 · Esc 取消') }}</span>
+        </div>
       </div>
     </div>
   </div>
@@ -3291,6 +3412,38 @@ code {
   padding-top: 14px;
   border-top: 1px solid var(--line);
 }
+
+.goal {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-r);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+.goal:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+.picker .choices { margin: 0 0 12px; padding-top: 0; border-top: 0; }
+.project-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 6px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+.choice.on { border-color: var(--accent); background: var(--accent-bg); }
+.choice span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.more-options { margin: 12px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line); }
+.more-options > summary { cursor: pointer; color: var(--text-2); font-size: 13px; }
+.more-options[open] > summary { margin-bottom: 12px; }
+.more-summary { margin-left: 10px; color: var(--dim); font-size: 12.5px; }
+.picker-actions { display: flex; align-items: center; gap: 10px; margin-top: 16px; }
+.picker-actions .keys { margin-left: auto; font-size: 12px; }
+.start-new { padding: 8px 22px; font-size: 14px; }
 
 .choices-title {
   margin: 0 0 4px;
