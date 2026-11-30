@@ -45,6 +45,14 @@ def status() -> dict[str, Any]:
     }
 
 
+@router.get("/remote")
+def remote_status() -> dict:
+    """手机刚才远程做了什么（两分钟内的；桌面上她身上显示）"""
+    from ..tools.tasks import remote
+
+    return {"remote": remote.recent()}
+
+
 @router.get("")
 async def get_phone() -> dict[str, Any]:
     return status()

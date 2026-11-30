@@ -61,6 +61,7 @@ import {
   setAndroid,
   getAgendaToday,
   getAgendaUpcoming,
+  getPhoneRemote,
   testAgenda,
   listSchedules,
   addSchedule,
@@ -108,7 +109,7 @@ import { registerAgentBudgetIpc } from './agentBudgetIpc'
 import { registerDeliveryIpc } from './deliveryIpc'
 import { registerPreviewIpc } from './previewIpc'
 import { openPreview, previewAllows } from './previewWindow'
-import { WaitingWatch } from './waitingWatch'
+import { RemoteWatch, WaitingWatch } from './waitingWatch'
 import { registerAgentScreenshotIpc } from './agentScreenshotIpc'
 import { registerAgentCreateIpc } from './agentCreateIpc'
 import type { TaskWorkRequest } from '../shared/taskWork'
@@ -1924,6 +1925,13 @@ app.whenReady().then(() => {
     void waitingWatch.tick()
   })
   waitingWatch.start()
+  // 手机远程操作（聊天里管任务、截屏）：她身上显示一会儿，你知道有人在用手机动这台电脑
+  const remoteWatch = new RemoteWatch(() => getPhoneRemote(AI_URL), (text) => win?.webContents.send('phone:remote', text))
+  win?.webContents.on('did-finish-load', () => {
+    remoteWatch.reset()
+    void remoteWatch.tick()
+  })
+  remoteWatch.start()
   // 自动检查更新：装好的版本才查，开着开关，一天最多一次；启动一分钟后再查，不和启动抢网络
   setTimeout(() => {
     if (app.isPackaged && desktop?.prefs.checkUpdates && dueForCheck(loadSettings().update?.lastCheck)) void checkForUpdate(false)

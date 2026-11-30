@@ -94,6 +94,8 @@ const api = {
   onModelLoaded: (cb: (model: LoadedModel) => void): Unsubscribe => listen('model:loaded', cb),
   /** 几个编程任务在等你（确认、看计划）：显示在她身上 */
   onAgentWaiting: (cb: (count: number) => void): Unsubscribe => listen('agent:waiting', cb),
+  /** 手机刚才远程做了什么（空字符串：没有） */
+  onPhoneRemote: (cb: (text: string) => void): Unsubscribe => listen('phone:remote', cb),
 
   // 对话
   chatStart: (id: number, messages: ChatMessage[]): void => ipcRenderer.send('chat:start', id, messages),

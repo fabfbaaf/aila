@@ -13,6 +13,52 @@ export function countWaiting(sessions: Pick<AgentSessionSummary, 'waiting'>[]): 
   return sessions.filter((s) => !!s.waiting).length
 }
 
+/** 手机远程操作的那一行字（没有就是空字符串） */
+export function remoteLine(r: { remote: { at: number; text: string } | null } | undefined): string {
+  return r?.remote?.text ? r.remote.text : ''
+}
+
+/** 隔一会儿问一次手机刚才远程做了什么，变了就告诉她（和 WaitingWatch 一样，主窗口没开也知道） */
+export class RemoteWatch {
+  private timer: ReturnType<typeof setInterval> | undefined
+  private last: string | null = null
+
+  constructor(
+    private readonly fetchRemote: () => Promise<AiResult<{ remote: { at: number; text: string } | null }>>,
+    private readonly send: (text: string) => void
+  ) {}
+
+  start(interval = INTERVAL): void {
+    this.stop()
+    void this.tick()
+    this.timer = setInterval(() => void this.tick(), interval)
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer)
+    this.timer = undefined
+  }
+
+  reset(): void {
+    this.last = null
+  }
+
+  async tick(): Promise<void> {
+    let text = ''
+    try {
+      const r = await this.fetchRemote()
+      if (!r.ok) return
+      text = remoteLine(r.data)
+    } catch {
+      return
+    }
+    if (text !== this.last) {
+      this.last = text
+      this.send(text)
+    }
+  }
+}
+
 export class WaitingWatch {
   private timer: ReturnType<typeof setInterval> | undefined
   private last = -1
