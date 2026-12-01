@@ -55,7 +55,7 @@ import type { DropInfo } from '../shared/drop'
 import type { ServiceLog, ServiceResult, ServiceState } from '../shared/service'
 import type { ModelDownloadState } from '../shared/models'
 import type { CatalogListing, Companion, ExtensionList, ExtensionPlan, ExtensionUpdate } from '../shared/extensions'
-import type { LoadedModel } from '../shared/model'
+import type { BuiltinChoice, LoadedModel } from '../shared/model'
 
 /** 取消订阅 */
 export type Unsubscribe = () => void
@@ -437,8 +437,9 @@ const api = {
   modelPath: (): Promise<string | null> => ipcRenderer.invoke('model:path'),
   modelChoose: (): void => ipcRenderer.send('model:choose'),
   /** 换回自带的原创形象 */
-  modelBuiltin: (): void => ipcRenderer.send('model:builtin'),
-  onModelBuiltin: (cb: () => void): Unsubscribe => listen('model:builtin', cb),
+  /** 换成自带的形象：default 是默认的日和（没装就是艾拉），aila 是艾拉的原创 VRM */
+  modelBuiltin: (which: BuiltinChoice = 'default'): void => ipcRenderer.send('model:builtin', which),
+  onModelBuiltin: (cb: (which: BuiltinChoice) => void): Unsubscribe => listen('model:builtin', (which: BuiltinChoice) => cb(which === 'aila' ? 'aila' : 'default')),
   onModelPath: (cb: (path: string | null) => void): Unsubscribe => listen('model:path', cb),
   resetPosition: (): void => ipcRenderer.send('win:reset-position'),
   /** 让她走到屏幕上的某个位置（shared/move.ts 的名字） */
