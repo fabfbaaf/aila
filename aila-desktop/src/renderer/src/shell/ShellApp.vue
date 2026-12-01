@@ -25,7 +25,7 @@ import ChatHistoryPage from './ChatHistoryPage.vue'
 import StudioPage from './StudioPage.vue'
 import CommandPalette from './CommandPalette.vue'
 import IntroLayer from './IntroLayer.vue'
-import { chatQueryRequest, newTaskRequest } from './intents'
+import { chatQueryRequest, newTaskDraft, newTaskRequest } from './intents'
 import type { PaletteAct } from './palette'
 
 const KnowledgeSection = defineAsyncComponent(() => import('../settings/sections/KnowledgeSection.vue'))
@@ -76,13 +76,21 @@ async function openPalette(): Promise<void> {
 function act(a: PaletteAct): void {
   if (a.kind === 'go') go(a.route)
   else if (a.kind === 'open-chat') bridge?.openChat()
-  else if (a.kind === 'new-task') {
+  else if (a.kind === 'task') {
     go({ page: 'tasks' })
-    newTaskRequest.value++
+    bridge?.openAgent(a.sid)
+  } else if (a.kind === 'new-task') {
+    go({ page: 'tasks' })
+    if (a.draft) newTaskDraft.value = a.draft
+    else newTaskRequest.value++
   } else if (a.kind === 'chat') {
     go({ page: 'chat' })
     chatQueryRequest.value = a.query
   }
+}
+
+async function takePaletteRequest(): Promise<void> {
+  if (await bridge?.takePaletteRequest()) await openPalette()
 }
 
 /** Ctrl+1…7 切页面（和图标栏的顺序一样）；Ctrl+K 快捷跳转 */
@@ -105,7 +113,10 @@ onMounted(() => {
   window.addEventListener('keydown', onKey)
   void startStore()
   // 右键菜单、星图、屏幕上的报错这些入口要打开某一页：主进程检查过地址再发过来
-  if (bridge) offs.push(bridge.onShellGo(go))
+  if (bridge) {
+    offs.push(bridge.onShellGo(go), bridge.onPaletteRequest(() => void takePaletteRequest()))
+    void takePaletteRequest()
+  }
 })
 
 onBeforeUnmount(() => {

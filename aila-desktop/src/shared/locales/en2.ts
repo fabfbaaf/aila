@@ -25,6 +25,13 @@ export const EN2: Record<string, string> = {
   发送: 'Send',
   快捷跳转: 'Quick jump',
   '去哪一页、做什么，或者搜聊过的话、她记得的事……': 'Where to go, what to do, or search past chats and memories…',
+  '搜索任务、项目、对话，或输入「开新任务：…」': 'Search tasks, projects, and chats, or type “new task: …”',
+  '开新任务：{goal}': 'New task: {goal}',
+  做完: 'Done',
+  已暂停: 'Paused',
+  未开始: 'Not started',
+  'Alt+Shift+K 被其他程序占用了。在艾拉主窗口按 Ctrl+K 仍能打开面板。':
+    'Alt+Shift+K is in use by another app. Press Ctrl+K in the Aila window to open the palette.',
   搜索: 'Search',
   '没有对得上的。换个说法试试。': 'No matches. Try different words.',
   '↑↓ 选　Enter 打开　Esc 关掉': '↑↓ select  Enter open  Esc close',

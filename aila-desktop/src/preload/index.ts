@@ -420,6 +420,9 @@ const api = {
 
   // 主窗口：主进程要它切到某一页（右键菜单、星图、屏幕上的报错这些入口）
   onShellGo: (cb: (route: ShellRoute) => void): Unsubscribe => listen('shell:go', (raw: unknown) => cb(cleanRoute(raw))),
+  onPaletteRequest: (cb: () => void): Unsubscribe => listen('shell:palette', cb),
+  takePaletteRequest: (): Promise<boolean> => ipcRenderer.invoke('shell:take-palette'),
+  paletteShortcutAvailable: (): Promise<boolean> => ipcRenderer.invoke('shell:palette-shortcut'),
 
   // 设置（主窗口里的设置页）
   openSettings: (section?: SettingsSection): void => ipcRenderer.send('settings:open', section),

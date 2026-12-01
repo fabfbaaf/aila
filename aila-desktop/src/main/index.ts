@@ -137,6 +137,7 @@ const WIN_HEIGHT = 480
 const SNAP_DISTANCE = 24
 /** 随时叫出对话框的全局快捷键（A = Aila） */
 const CHAT_SHORTCUT = 'Alt+Shift+A'
+const PALETTE_SHORTCUT = 'Alt+Shift+K'
 /** 不用唤醒词，直接开始听（V = Voice） */
 const LISTEN_SHORTCUT = 'Alt+Shift+V'
 /** 免打扰：把她藏起来 / 叫回来（H = Hide） */
@@ -221,6 +222,7 @@ let win: BrowserWindow | null = null
  * 以前是工作窗口、星图、设置三个窗口；IPC 里原来「只认工作窗口 / 星图窗口」的地方都改成只认主窗口
  */
 let mainWin: BrowserWindow | null = null
+let paletteRequested = false
 /** 设置、账号、记忆、资料、代码库这些写操作只认主窗口（设置都在主窗口里）；角色窗口出了问题也改不了密钥、删不了东西 */
 const fromMainWindow = (e: { sender: Electron.WebContents }): boolean => !!mainWin && e.sender === mainWin.webContents
 const MAIN_ONLY = { ok: false, error: '只有主窗口能用' }
@@ -711,9 +713,7 @@ function loadPage(w: BrowserWindow, hash = ''): void {
 function openMain(route: ShellRoute = { page: 'tasks' }): void {
   if (mainWin) {
     mainWin.webContents.send('shell:go', route)
-    if (mainWin.isMinimized()) mainWin.restore()
-    mainWin.show()
-    mainWin.focus()
+    focusMain(mainWin)
     return
   }
   mainWin = new BrowserWindow({
@@ -736,6 +736,20 @@ function openMain(route: ShellRoute = { page: 'tasks' }): void {
   // 关了窗口不停任务：AI 服务那边照样做完，做完她会说一声（事件流还在主进程里收）
   mainWin.on('closed', () => (mainWin = null))
   loadPage(mainWin, toHash(route))
+}
+
+function focusMain(window: BrowserWindow): void {
+  if (window.isMinimized()) window.restore()
+  window.show()
+  window.focus()
+}
+
+/** 主窗口还在加载时，由渲染层挂好监听后主动取一次请求。 */
+function openPaletteFromShortcut(): void {
+  paletteRequested = true
+  if (mainWin) focusMain(mainWin)
+  else openMain()
+  mainWin?.webContents.send('shell:palette')
 }
 
 /** 原来的设置分区：资料库、记忆、代码库各自成了一页，其余在设置页里 */
@@ -1062,6 +1076,13 @@ async function relayChat(id: number, messages: ChatMessage[]): Promise<void> {
 // ---------- IPC ----------
 
 function registerIpc(): void {
+  ipcMain.handle('shell:take-palette', (e) => {
+    if (!fromMain(e)) return false
+    const pending = paletteRequested
+    paletteRequested = false
+    return pending
+  })
+  ipcMain.handle('shell:palette-shortcut', (e) => fromMain(e) && globalShortcut.isRegistered(PALETTE_SHORTCUT))
   ipcMain.on('win:set-ignore-mouse', (_e, ignore: boolean) => {
     win?.setIgnoreMouseEvents(ignore, { forward: true })
   })
@@ -2047,6 +2068,9 @@ app.whenReady().then(() => {
   if (!desktop.prefs.showCharacter) openMain({ page: 'tasks' })
   if (!globalShortcut.register(CHAT_SHORTCUT, openChat)) {
     console.warn(`快捷键 ${CHAT_SHORTCUT} 被其他程序占用了，可以双击艾拉或者右键菜单打开对话`)
+  }
+  if (!globalShortcut.register(PALETTE_SHORTCUT, openPaletteFromShortcut)) {
+    console.warn(`快捷键 ${PALETTE_SHORTCUT} 被其他程序占用了，可以在主窗口按 Ctrl+K 打开面板`)
   }
   if (!globalShortcut.register(LISTEN_SHORTCUT, () => voiceMenu('listen'))) {
     console.warn(`快捷键 ${LISTEN_SHORTCUT} 被其他程序占用了，可以用右键菜单「听我说」`)
