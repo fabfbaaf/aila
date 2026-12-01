@@ -1,11 +1,22 @@
+import os
+import tempfile
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
-import pytest
+# 测试不读你的 aila-ai/.env（里面是真的大模型、搜索、邮箱密钥），和 CI 一样用默认配置：
+# 以前在本机跑测试会用你的密钥真的去请求大模型（花钱、连网），留下的连接在后面的测试里关闭时
+# 报「Event loop is closed」，测试时好时坏。这几行必须在导入 app 之前（app/config.py 导入时就读 .env）
+NO_ENV = Path(tempfile.gettempdir()) / "aila-tests-no-such.env"
+NO_ENV.unlink(missing_ok=True)  # 万一哪个测试写过它，下次也不读
+os.environ["AILA_ENV_FILE"] = str(NO_ENV)
+for _secret in ("LLM_API_KEY", "SEARCH_API_KEY", "AILA_MAIL_PASS"):
+    os.environ.pop(_secret, None)
 
-from app import deps, security, winsock
-from app.main import app, get_embedder
+import pytest  # noqa: E402
+
+from app import deps, security, winsock  # noqa: E402
+from app.main import app, get_embedder  # noqa: E402
 
 # Windows 上建事件循环偶尔卡死在 socketpair 的 accept 上（见 app/winsock.py），测试一卡就是整个卡住
 winsock.install()

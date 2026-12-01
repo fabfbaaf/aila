@@ -37,7 +37,8 @@ __all__ = [
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # 向量模型（记忆、资料库）加载要几秒，放到后台，文字对话不用等。
     # 语音的两个模型占好几百 MB，不在这里加载：桌面端开着「说话」「唤醒」时调 /voice/warmup，或者第一次用到时再加载
-    preload = asyncio.gather(asyncio.to_thread(get_embedder))
+    # 经 deps 取（不用上面导入的那份）：测试把 deps.get_embedder 换成假的，启动时才不会真的去加载、下载模型
+    preload = asyncio.gather(asyncio.to_thread(deps.get_embedder))
     deps.start_mcp()  # 外部 MCP 服务也在后台连接（设置页改了配置会重连，见 deps.restart_mcp）
     await deps.apply_phone()  # 打开过「允许手机连接」的话，局域网上的门跟着开
     deps.get_scheduler().start()  # 定时任务：每 30 秒看一眼，到点的跑
