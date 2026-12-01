@@ -102,7 +102,7 @@ import { modelKind, type LoadedModel } from '../shared/model'
 import { isLangPref, resolveLang, type LangPref } from '../shared/i18n'
 import { mainLang, setMainLang, tm } from './lang'
 import { RELEASES_API, dueForCheck, isReleaseUrl, parseRelease, type UpdateInfo } from '../shared/update'
-import { SPOT_NAMES, SPOTS, isMoveTarget, targetPosition, walkDuration, walkPoint, type MoveTarget } from '../shared/move'
+import { SPOT_NAMES, SPOTS, isMoveTarget, targetPosition, walkDuration, walkPoint, type MoveTarget, type Spot } from '../shared/move'
 import { ENTRANCE_MS, cardBounds, emergePosition, homePosition, jumpHeight, jumpPoint, shouldEnter, type Point, type StagePhase } from '../shared/entrance'
 import { presenterPosition, shouldIntro, type FxCommand } from '../shared/intro'
 import { IntroDirector } from './intro'
@@ -129,6 +129,7 @@ import { openCreation, openWorkPreview, revealWork, studio, WORK_ID } from './st
 import { CREATION_FILES, CREATION_ID, type CreationFile } from '../shared/creation'
 import type { LifeState } from '../shared/studio'
 import { createMainLog } from './mainLog'
+import { characterMenu, type MenuAction, type MenuNode } from './characterMenu'
 
 // 桌面窗口：透明、无边框、置顶，只在角色身上响应鼠标
 const WIN_WIDTH = 300
@@ -1847,50 +1848,65 @@ function registerIpc(): void {
     if (!win) return
     // 技能包列表从 AI 服务实时取（接进来的 MCP 服务也会出现在这里）
     const skills = await listSkills(AI_URL, account?.skillOverrides() ?? {})
-    const skillItems: MenuItemConstructorOptions[] = skills
-      ? skills.map((s) => ({
-          label: s.available ? s.name : tm('{name}（{why}）', { name: s.name, why: s.id === 'knowledge' ? tm('还没有资料') : tm('暂不可用') }),
-          type: 'checkbox',
-          checked: s.enabled,
-          toolTip: s.description,
-          click: () => account?.setSkill(s.id, !s.enabled)
-        }))
-      : [{ label: tm('（AI 服务没开）'), enabled: false }]
     if (!win) return
-    Menu.buildFromTemplate([
-      { label: tm('和她说话'), accelerator: CHAT_SHORTCUT, click: openChat },
-      { label: tm('听我说'), accelerator: LISTEN_SHORTCUT, click: () => voiceMenu('listen') },
-      { type: 'separator' },
-      { label: tm('语音唤醒「你好艾拉」'), type: 'checkbox', checked: voice.wake, click: () => voiceMenu('toggle-wake') },
-      { label: tm('出声说话'), type: 'checkbox', checked: voice.speak, click: () => voiceMenu('toggle-speak') },
-      {
-        label: tm('留意屏幕上的报错'),
-        type: 'checkbox',
-        checked: voice.watch,
-        toolTip: tm('只看写代码的窗口（编辑器、终端），看到报错先问你'),
-        click: () => voiceMenu('toggle-watch')
-      },
-      { type: 'separator' },
-      { label: tm('技能包'), submenu: skillItems },
-      { label: tm('导入扩展…'), click: () => openSettings('extensions') },
-      { label: tm('打开艾拉'), click: () => openMain({ page: 'tasks' }) },
-      { label: tm('项目和地图…'), click: () => openMain({ page: 'projects', tab: 'map' }) },
-      { label: tm('资料库…'), click: () => openMain({ page: 'knowledge' }) },
-      { label: tm('她记得的事…'), click: () => openMain({ page: 'memory' }) },
-      { type: 'separator' },
-      { label: tm('今天做了什么'), click: () => void desktop?.reportNow() },
-      { label: tm('看看剪贴板里的报错'), click: () => win?.webContents.send('clipboard:ask') },
-      { label: tm('提醒…'), click: () => openSettings('desktop') },
-      { label: tm('免打扰（先藏起来）'), accelerator: HIDE_SHORTCUT, click: () => toggleDnd(true) },
-      { label: tm('设置…'), click: () => openSettings('model') },
-      { label: tm('回到右下角'), click: resetPosition },
-      // 也可以直接对她说「去右上角」「往左一点」
-      { label: tm('去哪儿'), submenu: SPOTS.map((s) => ({ label: tm(SPOT_NAMES[s]), click: () => walkTo(s) })) },
-      { type: 'separator' },
-      { label: tm('开发者工具'), click: () => win?.webContents.openDevTools({ mode: 'detach' }) },
-      { type: 'separator' },
-      { label: tm('退出'), click: () => app.quit() }
-    ]).popup({ window: win })
+    // 菜单长什么样在 characterMenu.ts（有测试）；这里只把每一项接到要做的事上
+    const nodes = characterMenu({
+      voice,
+      packaged: app.isPackaged,
+      shortcuts: { chat: CHAT_SHORTCUT, listen: LISTEN_SHORTCUT, hide: HIDE_SHORTCUT },
+      skills: skills
+        ? skills.map((s) => ({
+            id: s.id,
+            label: s.available ? s.name : tm('{name}（{why}）', { name: s.name, why: s.id === 'knowledge' ? tm('还没有资料') : tm('暂不可用') }),
+            enabled: s.enabled,
+            toolTip: s.description
+          }))
+        : null
+    }, (zh) => tm(zh))
+    const run = (action: MenuAction): void => {
+      if (action.startsWith('walk:')) return void walkTo(action.slice(5) as Spot)
+      if (action.startsWith('skill:')) {
+        const id = action.slice(6)
+        const skill = skills?.find((k) => k.id === id)
+        if (skill) account?.setSkill(id, !skill.enabled)
+        return
+      }
+      switch (action) {
+        case 'chat': return openChat()
+        case 'listen': return voiceMenu('listen')
+        case 'clipboard': return void win?.webContents.send('clipboard:ask')
+        case 'report': return void desktop?.reportNow()
+        case 'open-tasks': return openMain({ page: 'tasks' })
+        case 'open-chat-page': return openMain({ page: 'chat' })
+        case 'open-map': return openMain({ page: 'projects', tab: 'map' })
+        case 'open-knowledge': return openMain({ page: 'knowledge' })
+        case 'open-memory': return openMain({ page: 'memory' })
+        case 'open-reminders': return openSettings('desktop')
+        case 'open-settings': return openSettings('model')
+        case 'open-extensions': return openSettings('extensions')
+        case 'toggle-wake': return voiceMenu('toggle-wake')
+        case 'toggle-speak': return voiceMenu('toggle-speak')
+        case 'toggle-watch': return voiceMenu('toggle-watch')
+        case 'dnd': return toggleDnd(true)
+        case 'home': return resetPosition()
+        case 'devtools': return void win?.webContents.openDevTools({ mode: 'detach' })
+        case 'quit': return app.quit()
+      }
+    }
+    const toItem = (n: MenuNode): MenuItemConstructorOptions => {
+      const action = n.action
+      return {
+        ...(n.type ? { type: n.type } : {}),
+        ...(n.label !== undefined ? { label: n.label } : {}),
+        ...(n.checked !== undefined ? { checked: n.checked } : {}),
+        ...(n.enabled !== undefined ? { enabled: n.enabled } : {}),
+        ...(n.accelerator ? { accelerator: n.accelerator } : {}),
+        ...(n.toolTip ? { toolTip: n.toolTip } : {}),
+        ...(n.submenu ? { submenu: n.submenu.map(toItem) } : {}),
+        ...(action ? { click: () => run(action) } : {})
+      }
+    }
+    Menu.buildFromTemplate(nodes.map(toItem)).popup({ window: win })
   })
 
   ipcMain.handle('model:get-last', () => readModel(loadSettings().modelPath))
