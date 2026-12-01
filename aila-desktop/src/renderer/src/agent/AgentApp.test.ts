@@ -10,6 +10,7 @@ import { newTaskDraft } from '../shell/intents'
 
 const fixture = vi.hoisted(() => ({ source: {} as AgentSource }))
 vi.mock('./source', () => ({ createAgentSource: () => fixture.source }))
+vi.mock('../platform/bridge', () => ({ bridge: null }))
 
 interface ViewNode {
   tag: string
@@ -250,26 +251,45 @@ describe('任务页的 Gemini 对话', () => {
   it('校验、保存、打开并解除当前任务的对话关联', async () => {
     const button = (text: string): ViewNode => find(root, (item) => item.tag === 'button' && viewText(item) === text)!
     const chat = 'https://gemini.google.com/app/abcdef123456'
+    expect(button('关联 Gemini 对话')).toBeUndefined()
+    expect(button('Gemini 对话')).toBeUndefined()
+    byClass(root, 'more').props.onClick({ stopPropagation() {} })
+    await settle()
+    expect(viewText(byClass(root, 'menu-pop'))).toContain('关联 Gemini 对话')
     await button('关联 Gemini 对话').props.onClick()
-    const input = byId(root, 'gemini-link')
+    const input = find(root, (item) => item.tag === 'input' && item.props.type === 'url')!
     const form = input.parent!
     input.value = 'https://example.com'
     input.listeners.get('input')!({ target: input })
     await form.props.onSubmit({ preventDefault() {} })
     await settle()
-    expect(viewText(byId(root, 'gemini-link-error'))).toContain('Gemini')
+    expect(viewText(byId(root, input.props['aria-describedby']))).toContain('Gemini')
     expect(fixture.source.linkGemini).not.toHaveBeenCalled()
     input.value = `${chat}?hl=en`
     input.listeners.get('input')!({ target: input })
     await form.props.onSubmit({ preventDefault() {} })
     await settle()
     expect(fixture.source.linkGemini).toHaveBeenCalledWith('s1', chat)
-    await button('打开 Gemini 对话').props.onClick()
+    expect(viewText(byClass(root, 'top'))).toContain('Gemini 对话')
+    await button('Gemini 对话').props.onClick()
     expect(fixture.source.openGemini).toHaveBeenCalledWith(chat)
+    const options = find(root, (item) => item.props['aria-label'] === 'Gemini 对话选项')!
+    options.props.onClick()
+    await settle()
     await button('更改关联').props.onClick()
+    const editor = find(root, (item) => item.tag === 'input' && item.props.type === 'url')!
+    const nextChat = 'https://gemini.google.com/app/987654fedcba'
+    editor.value = nextChat
+    editor.listeners.get('input')!({ target: editor })
+    await editor.parent!.props.onSubmit({ preventDefault() {} })
+    await settle()
+    expect(fixture.source.linkGemini).toHaveBeenLastCalledWith('s1', nextChat)
+    options.props.onClick()
+    await settle()
     await button('解除关联').props.onClick()
     await settle()
     expect(fixture.source.linkGemini).toHaveBeenLastCalledWith('s1', null)
+    expect(button('Gemini 对话')).toBeUndefined()
     expect(button('关联 Gemini 对话')).toBeDefined()
   })
 })

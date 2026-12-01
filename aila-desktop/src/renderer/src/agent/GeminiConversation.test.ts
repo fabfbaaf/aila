@@ -11,5 +11,6 @@ describe('Gemini 原对话', () => {
     expect(geminiConversationUrl('https://gemini.google.com.evil.test/app/abcdef123456')).toBeNull()
     expect(geminiConversationUrl('https://evil@gemini.google.com/app/abcdef123456')).toBeNull()
     expect(geminiConversationUrl('https://gemini.google.com/share/abcdef123456')).toBeNull()
+    expect(geminiConversationUrl('http://gemini.google.com/app/abcdef123456')).toBeNull()
   })
 })

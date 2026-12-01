@@ -11,6 +11,7 @@ import { LANG_PREFS, type LangPref } from '../../../../shared/i18n'
 
 const api = bridge!
 const status = ref<DesktopStatus | null>(null)
+const paletteShortcut = ref<boolean | null>(null)
 
 // 界面语言：换了马上生效（所有窗口、托盘菜单），她说话也跟着换
 const langPref = ref<LangPref>('auto')
@@ -75,6 +76,7 @@ function when(iso: string): string {
 
 onMounted(() => {
   off = api.onDesktopStatus((s) => (status.value = s))
+  void api.paletteShortcutAvailable().then((value) => (paletteShortcut.value = value))
 })
 onBeforeUnmount(() => off?.())
 onActivated(load)
@@ -83,6 +85,9 @@ onActivated(load)
 <template>
   <h2>{{ t('桌面') }}</h2>
   <p class="lead">{{ t('她在桌面上什么时候躲开、怎么省电，以及她记下的提醒。') }}</p>
+  <p v-if="paletteShortcut === false" class="hint">
+    {{ t('Alt+Shift+K 被其他程序占用了。在艾拉主窗口按 Ctrl+K 仍能打开面板。') }}
+  </p>
 
   <template v-if="status">
     <div class="card">

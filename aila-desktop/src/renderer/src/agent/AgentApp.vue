@@ -41,19 +41,20 @@ import PlanCard from './PlanCard.vue'
 import TaskBoard from './TaskBoard.vue'
 import TaskWorkspace from './TaskWorkspace.vue'
 import GeminiConversation from './GeminiConversation.vue'
+import OnboardingChecklist from '../shell/OnboardingChecklist.vue'
+import type { ShellRoute } from '../../../shared/shell'
 
 const source = createAgentSource()
 
-async function saveGeminiLink(url: string | null): Promise<void> {
-  const sid = current.value?.id
-  if (!sid || !source.linkGemini) return
+async function saveGeminiLink(sid: string, url: string | null): Promise<void> {
+  if (!source.linkGemini) return
   const saved = await source.linkGemini(sid, url)
   if (current.value?.id === sid) current.value.gemini_url = saved.gemini_url
   const listed = sessions.value.find((session) => session.id === sid)
   if (listed) listed.gemini_url = saved.gemini_url
 }
 /** 告诉主窗口外壳有几个会话在等你（图标栏的角标） */
-const emit = defineEmits<{ waiting: [count: number] }>()
+const emit = defineEmits<{ waiting: [count: number]; go: [route: ShellRoute] }>()
 const sessions = ref<AgentSessionSummary[]>([])
 const current = ref<AgentSessionSummary | null>(null)
 const t = shallowRef(reactive(new Transcript()))
@@ -1327,9 +1328,11 @@ onBeforeUnmount(() => {
                 <span v-if="s.waiting" class="meta-wait">{{ WAITING[s.waiting] }}</span>
                 <span v-if="conflicts[s.id]" class="meta-conflict" :title="conflictTip(conflicts[s.id])">{{ tr('可能冲突') }}</span>
               </div>
-              <button class="more" :title="tr('改名、删除')" :aria-label="tr('改名、删除')" @click.stop="toggleMenu(s.id)"><Icon name="more" :size="16" :stroke="2.4" /></button>
+              <button class="more" :title="tr('任务选项')" :aria-label="tr('任务选项')"
+                :aria-expanded="menuFor === s.id" @click.stop="toggleMenu(s.id)"><Icon name="more" :size="16" :stroke="2.4" /></button>
               <div v-if="menuFor === s.id" class="menu-pop" role="menu" @click.stop>
                 <button role="menuitem" @click="startRename(s)"><Icon name="pencil" :size="15" />{{ tr('改名') }}</button>
+                <GeminiConversation v-if="source.linkGemini && !s.gemini_url" :sid="s.id" :save="saveGeminiLink" />
                 <button role="menuitem" class="danger" @click="askDelete(s)"><Icon name="trash" :size="15" />{{ tr('删除') }}</button>
               </div>
             </template>
@@ -1390,10 +1393,11 @@ onBeforeUnmount(() => {
           :title="foldCode ? tr('改文件的卡片只显示一行，点卡片能单独看') : tr('改文件的卡片都展开 diff')" @click="foldCode = !foldCode">
           {{ foldCode ? tr('展开代码') : tr('收起代码') }}
         </button>
+        <div v-if="current.gemini_url && source.linkGemini" class="head-actions">
+          <GeminiConversation :key="current.id" :sid="current.id" :url="current.gemini_url"
+            :save="saveGeminiLink" :open-external="source.openGemini" />
+        </div>
       </header>
-      <GeminiConversation v-if="current && source.linkGemini" :key="current.id"
-        :url="current.gemini_url" :save="saveGeminiLink"
-        :open-external="source.openGemini" />
 
       <div v-if="current && view === 'trace'" class="scroll">
         <TraceView :turns="trace" />
@@ -1489,6 +1493,7 @@ onBeforeUnmount(() => {
           <p>{{ tr('给她一个编程或电脑任务：她会读文件、跑命令，改动前按你选的权限来。') }}</p>
           <button class="new" @click="picking = true"><Icon name="plus" :size="15" :stroke="2" />{{ tr('新任务') }}</button>
         </div>
+        <OnboardingChecklist :empty="!current" @go="emit('go', $event)" @new-task="picking = true" />
       </div>
 
       <div v-if="error" class="error" @click="error = ''">{{ error }}</div>

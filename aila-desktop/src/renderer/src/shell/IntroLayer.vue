@@ -8,7 +8,6 @@
  * - 玻璃、波纹、法阵、裂纹、碎片不在这里：都在她前面的全屏特效层（FxLayer.vue），她在玻璃后面
  * - 点击波纹：她借你鼠标「点」的地方冒一圈（真的点击没有发生，只是画出来）
  * - 打字：交给对话页的输入框（intents.chatDraftRequest），只填不发
- * - 收尾清单：开始用之前要做的几件事，你自己关
  * - 音效都从这里放（introSfx.ts，右上角能静音）：特效层是个只画画的透明窗口
  *
  * 任何时候点「跳过介绍」或按 Esc 都告诉导演结束。
@@ -17,15 +16,14 @@ import { t } from '../i18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { INTRO_TOUR, type IntroScene } from '../../../shared/intro'
 import { bridge } from '../platform/bridge'
-import BrandMark from '../theme/BrandMark.vue'
 import { IntroSfx } from './introSfx'
-import { chatDraftRequest, newTaskRequest } from './intents'
+import { chatDraftRequest } from './intents'
 import type { ShellRoute } from '../../../shared/shell'
 
 const emit = defineEmits<{ go: [route: ShellRoute] }>()
 
 /** 现在画哪一段：null = 什么都不画（演完、被跳过、还没开始） */
-const mode = ref<null | 'tour' | 'stall' | 'glitch' | 'checklist'>(null)
+const mode = ref<null | 'tour' | 'stall' | 'glitch'>(null)
 const index = ref(0)
 /** 聚光灯照着的地方（窗口里的像素，含一点留边） */
 const spot = ref<{ x: number; y: number; w: number; h: number } | null>(null)
@@ -144,10 +142,6 @@ function onScene(s: IntroScene): void {
     case 'sfx':
       sfx.play(s.name)
       break
-    case 'checklist':
-      sfx.play('chime')
-      mode.value = 'checklist'
-      break
     case 'end':
       setGlitch(false)
       mode.value = null
@@ -160,19 +154,11 @@ function skip(): void {
   bridge?.introSkip()
 }
 
-/** 收尾清单里点一项：去那一页，清单关掉 */
-function pick(route: ShellRoute, newTask = false): void {
-  mode.value = null
-  emit('go', route)
-  if (newTask) newTaskRequest.value++
-}
-
 function onKey(e: KeyboardEvent): void {
   if (e.key !== 'Escape' || !mode.value) return
   e.preventDefault()
   e.stopPropagation()
-  if (mode.value === 'checklist') mode.value = null
-  else skip()
+  skip()
 }
 
 onMounted(() => {
@@ -209,24 +195,6 @@ onBeforeUnmount(() => {
   <!-- 她「点」的地方冒一圈（真的点击没有发生） -->
   <div v-for="r in ripples" :key="r.id" class="ripple" :style="{ left: `${r.x}px`, top: `${r.y}px` }" aria-hidden="true"></div>
 
-  <!-- 收尾：开始用之前的几件事 -->
-  <div v-if="mode === 'checklist'" class="checklist" role="dialog" :aria-label="t('开始用之前')">
-    <div class="card">
-      <BrandMark :size="44" />
-      <h2>{{ t('开始用之前') }}</h2>
-      <p class="dim">{{ t('这三件做完，她就能真的帮你干活了。以后在设置 → 桌面里能再看一遍开场。') }}</p>
-      <button class="item" @click="pick({ page: 'settings', section: 'model' })">
-        <b>1</b><span><strong>{{ t('填大模型密钥') }}</strong>{{ t('没有它她只会几句固定的话') }}</span>
-      </button>
-      <button class="item" @click="pick({ page: 'projects', tab: 'list' })">
-        <b>2</b><span><strong>{{ t('登记一个项目') }}</strong>{{ t('她就能按意思搜你的代码、按报错找到出错的地方') }}</span>
-      </button>
-      <button class="item" @click="pick({ page: 'tasks' }, true)">
-        <b>3</b><span><strong>{{ t('开第一个任务') }}</strong>{{ t('选好项目和权限，交给她做') }}</span>
-      </button>
-      <button class="ghost close" @click="mode = null">{{ t('知道了') }}</button>
-    </div>
-  </div>
 </template>
 
 <style>
@@ -361,91 +329,6 @@ body.intro-glitch .shell {
   border-radius: 50%;
   pointer-events: none;
   animation: ripple 0.65s ease-out both;
-}
-
-/* 收尾清单：深色，和艾拉本身一样 */
-.checklist {
-  position: fixed;
-  inset: 0;
-  z-index: 110;
-  display: grid;
-  place-items: center;
-  background: rgba(5, 6, 10, 0.45);
-  animation: fade 0.3s ease-out both;
-}
-
-.card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  width: min(460px, 90vw);
-  padding: 24px 26px;
-  border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-r-l);
-  background: var(--ui-raised);
-  box-shadow: var(--ui-shadow);
-}
-
-.card h2 {
-  margin: 4px 0 0;
-  font-size: 18px;
-}
-
-.card .dim {
-  margin: 0 0 6px;
-  color: var(--ui-muted);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.item {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-r);
-  background: var(--ui-surface);
-  color: var(--ui-text-2);
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.item:hover {
-  border-color: var(--ui-accent-line);
-  background: var(--ui-accent-soft);
-}
-
-.item b {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent-hi);
-  font-size: 12px;
-}
-
-.item span {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.item strong {
-  color: var(--ui-text);
-  font-size: 14px;
-}
-
-.close {
-  align-self: flex-end;
-  margin-top: 4px;
 }
 
 @keyframes spot-in {

@@ -52,6 +52,10 @@ export const EN11: Record<string, string> = {
   '艾拉 · 产品介绍': 'Aila · Product overview',
   跳过介绍: 'Skip intro',
   开始用之前: 'Before you start',
+  先不看: 'Hide for now',
+  已完成: 'Done',
+  '还没填大模型密钥：现在她只会几句固定的话。': 'Without a model API key, Aila can only give a few preset replies.',
+  去填: 'Add a key',
   '这三件做完，她就能真的帮你干活了。以后在设置 → 桌面里能再看一遍开场。':
     'Do these three and she can really get to work. You can replay the intro any time in Settings → Desktop.',
   没有它她只会几句固定的话: 'Without it she only knows a few canned lines',
