@@ -25,7 +25,7 @@ from ..discoveries import Discoveries, mock_topics
 from .discoveries import get_discoveries
 from ..memory.episodes import Line, chat_context
 from ..memory.store import EPISODE, MemoryStore
-from ..persona import bond_note, system_prompt
+from ..persona import bond_note, read_profile, system_prompt
 from ..brain import SERVER_NAME as BRAIN_SERVER, BrainError
 from ..runtime.localagents import LocalAgentError
 from ..i18n import localize, localize_event
@@ -108,8 +108,9 @@ def build_messages(history: list[ChatMessage], max_history: int, context: str = 
     return [{"role": "system", "content": system or system_prompt()}, *merged]
 
 
-async def memory_context(req: ChatRequest, embedder: Any, store: MemoryStore | None = None) -> str:
-    """今天的日期 + 认识多久 + 和最近几句话相关的记忆 + 更早对话的摘要和相关的经历（记忆库里的）"""
+async def memory_context(req: ChatRequest, embedder: Any, store: MemoryStore | None = None, herself: str = "") -> str:
+    """今天的日期 + 认识多久 + 她自己的心情和近况（app/herself.py）+ 和最近几句话相关的记忆
+    + 更早对话的摘要和相关的经历（记忆库里的）"""
     now = datetime.now().astimezone()
     query = "\n".join(m.content for m in req.messages if m.role == "user")[-300:]
     memories = [m.to_memory() for m in req.memories]
@@ -118,11 +119,23 @@ async def memory_context(req: ChatRequest, embedder: Any, store: MemoryStore | N
     except Exception as err:  # 记忆库坏了也照常聊天：退回到不查库的挑法
         log.warning("记忆库读不了：%s", err)
         context = await asyncio.to_thread(chat_context, None, memories, query, embedder, now)
-    if req.bond is None:
-        return context
-    # 日期是第一行，认识多久接在它后面
+    # 日期是第一行，认识多久、她自己这边接在它后面
     first, _, rest = context.partition("\n")
-    return f"{first}\n{bond_note(req.bond.days, req.bond.talks)}" + (f"\n{rest}" if rest else "")
+    extra = [bond_note(req.bond.days, req.bond.talks)] if req.bond is not None else []
+    if herself:
+        extra.append(herself)
+    if not extra:
+        return context
+    return "\n".join([first, *extra]) + (f"\n{rest}" if rest else "")
+
+
+def herself_note() -> str:
+    """她今天的心情和近况；读不了就不说（不影响聊天）"""
+    try:
+        return deps.get_herself().note(datetime.now().astimezone())
+    except Exception as err:
+        log.warning("她自己的近况读不了：%s", err)
+        return ""
 
 
 def sse(event: Event) -> str:
@@ -161,13 +174,14 @@ async def chat(
     s = deps.settings
     # 只把浏览器状态放进这一轮的背景，固定的系统提示词继续命中前缀缓存。
     toolbox = await asyncio.to_thread(registry.toolbox, req.skills)
-    context = await memory_context(req, embedder, store)
+    context = await memory_context(req, embedder, store, await asyncio.to_thread(herself_note))
     if "browser_read" in toolbox.names and deps.get_browser().is_open:
         context += "\n内置浏览器已打开。继续在网页上操作时先用 browser_read 读取当前标签页。"
     # 扩展包带的动作：系统提示词里列出来（装卸扩展时才变，平时前缀不变），标签解析也认
     motions = deps.get_extensions().motions()
     messages = build_messages(req.messages, s.max_history, context,
-                              system_prompt(s.persona_style, s.persona_call, s.persona_catchphrase, s.language) + motions_prompt(motions))
+                              system_prompt(s.persona_style, s.persona_call, s.persona_catchphrase, s.language, read_profile(s.data_dir))
+                              + motions_prompt(motions))
     # 滑出对话窗口的那段：后台写成摘要存进记忆库（以后每次带上最新的一份）
     start = window_start(len(req.messages), s.max_history)
     if start:

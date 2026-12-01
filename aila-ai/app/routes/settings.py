@@ -14,7 +14,7 @@ from .. import deps
 from ..deps import get_model, mcp_status, status
 from ..llm import ChatModel, classify_error
 from ..models_download import missing as missing_models
-from ..persona import STYLES
+from ..persona import PROFILE_MAX, STYLES, read_profile, save_profile
 
 router = APIRouter(prefix="/settings")
 
@@ -46,7 +46,7 @@ def read() -> dict[str, Any]:
         "agenda": {"calendarSet": bool(s.calendar_url), "mailUser": s.mail_user, "mailPassSet": bool(s.mail_pass),
                    "mailHost": s.mail_host},
         "persona": {"style": s.persona_style if s.persona_style in STYLES else "gentle", "call": s.persona_call,
-                    "catchphrase": s.persona_catchphrase},
+                    "catchphrase": s.persona_catchphrase, "profile": read_profile(s.data_dir)},
         "language": s.language,
         # 对话的大脑：空 = 上面的大模型；codex / claude = 本机的 Codex / Claude Code
         "chatBrain": s.chat_brain,
@@ -87,6 +87,8 @@ class SettingsUpdate(BaseModel):
     personaStyle: Literal["gentle", "lively", "calm", "teasing"] | None = None
     personaCall: str | None = Field(default=None, max_length=12)
     personaCatchphrase: str | None = Field(default=None, max_length=12)
+    # 人设补充：几句话，存在数据目录的文件里（不进 .env）
+    personaProfile: str | None = Field(default=None, max_length=PROFILE_MAX * 2)
     language: Literal["zh", "en"] | None = None
     chatBrain: Literal["", "codex", "claude", "antigravity", "codebuddy"] | None = None
     chatBrainModel: str | None = Field(default=None, max_length=100, pattern=r"^[\w.\[\]:/-]*$")
@@ -163,6 +165,8 @@ ENV_NAMES = {
 @router.put("")
 def write(update: SettingsUpdate) -> dict[str, Any]:
     changes = update.model_dump(exclude_none=True)
+    if "personaProfile" in changes:
+        save_profile(deps.settings.data_dir, changes.pop("personaProfile"))
     if "ttsEngine" in changes and not next(e for e in _engines() if e["id"] == changes["ttsEngine"])["installed"]:
         raise HTTPException(status_code=422, detail="这个语音引擎的模型还没下载（scripts/download_models.py）")
     reloaded = deps.apply({ENV_NAMES[k]: str(v) for k, v in changes.items()})

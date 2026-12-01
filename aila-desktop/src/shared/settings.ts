@@ -182,8 +182,8 @@ export interface AiSettings {
   computer: { inventory: boolean }
   /** 日历和邮件（只读）：订阅链接、授权码不回显，只说填了没有（旧服务没有） */
   agenda?: { calendarSet: boolean; mailUser: string; mailPassSet: boolean; mailHost: string }
-  /** 性格：说话风格、怎么称呼你、口头禅（旧服务没有） */
-  persona?: { style: PersonaStyle; call: string; catchphrase: string }
+  /** 性格：说话风格、怎么称呼你、口头禅（旧服务没有）；profile 是自己写的人设补充（更旧的服务没有） */
+  persona?: { style: PersonaStyle; call: string; catchphrase: string; profile?: string }
   /** 对话的大脑：空 = 上面填的大模型；codex / claude = 本机的 Codex / Claude Code（旧服务没有） */
   chatBrain?: ChatBrain
   /** 对话的大脑用哪个模型（它给的编号）；空 = 它的默认 */
@@ -219,6 +219,8 @@ export interface AiSettingsUpdate {
   personaStyle?: PersonaStyle
   personaCall?: string
   personaCatchphrase?: string
+  /** 人设补充：几句话（最多 600 字），空字符串表示清掉 */
+  personaProfile?: string
   llmBaseUrl?: string
   llmModel?: string
   llmApiKey?: string
