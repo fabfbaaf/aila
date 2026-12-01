@@ -367,6 +367,7 @@ watch(() => live.value?.text, () => {
 // 右下角选模型：和任务页同一个按钮；选了存成「对话的大脑」（艾拉自己的、或者这台电脑上的 Codex、Claude Code……）
 const modelGroups = ref<ModelGroup[]>([])
 const chatModel = ref<ModelPick>(AILA)
+const apiKeySet = ref<boolean | null>(null)
 const modelNote = ref('')
 let modelsTimer = 0
 let modelsTries = 0
@@ -376,7 +377,10 @@ async function loadModels(refresh = false): Promise<void> {
   window.clearTimeout(modelsTimer)
   const [groups, settings] = await Promise.all([bridge.agentModels('chat', refresh), bridge.aiSettings()])
   if (groups.ok && groups.data) modelGroups.value = groups.data
-  if (settings.ok && settings.data) chatModel.value = chatPick(settings.data)
+  if (settings.ok && settings.data) {
+    chatModel.value = chatPick(settings.data)
+    apiKeySet.value = settings.data.llm.apiKeySet
+  }
   if (loginWatch && modelGroups.value.find((g) => g.engine === loginWatch)?.logged_in === true) {
     loginWatch = ''
     modelNote.value = t('登好了')
@@ -416,7 +420,6 @@ async function installFor(engine: AgentEngine): Promise<void> {
 
 onMounted(async () => {
   if (!bridge) return
-  void loadModels()
   offs.push(
     bridge.onHistoryChanged(() => void load()),
     bridge.onChatLive((r) => (live.value = r))
@@ -427,6 +430,7 @@ onMounted(async () => {
   void toBottom()
 })
 onActivated(async () => {
+  void loadModels()
   await load()
   void toBottom()
   input.value?.focus()
@@ -452,6 +456,10 @@ onBeforeUnmount(() => {
       <div v-else-if="!total && !showLive" class="hello">
         <BrandMark :size="64" />
         <p class="hello-title">{{ t('和她聊聊') }}</p>
+        <p v-if="apiKeySet === false" class="hello-sub">
+          {{ t('还没填大模型密钥：现在她只会几句固定的话。') }}
+          <button type="button" class="ghost" @click="emit('go', { page: 'settings', section: 'model' })">{{ t('去填') }}</button>
+        </p>
         <p class="hello-sub">{{ t('还没聊过。在下面打字，或者双击桌面上的她、按') }} <kbd>Alt+Shift+A</kbd>。</p>
         <div class="starters">
           <button v-for="s in starters" :key="s" class="starter" @click="useStarter(s)">{{ s }}</button>

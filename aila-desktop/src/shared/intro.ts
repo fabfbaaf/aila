@@ -256,8 +256,13 @@ export type IntroScene =
   | { scene: 'click'; x: number; y: number }
   | { scene: 'type'; text: string }
   | { scene: 'sfx'; name: SfxName }
-  | { scene: 'checklist' }
   | { scene: 'end' }
+
+/** 开始清单跟开场一起存在本机，开场进行中先不显示。 */
+export interface IntroChecklistStatus {
+  dismissed: boolean
+  active: boolean
+}
 
 /** 主进程发给她的：说一句、做个动作、问借不借鼠标 */
 export interface IntroCue {

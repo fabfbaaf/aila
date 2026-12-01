@@ -41,6 +41,8 @@ import PlanCard from './PlanCard.vue'
 import TaskBoard from './TaskBoard.vue'
 import TaskWorkspace from './TaskWorkspace.vue'
 import GeminiConversation from './GeminiConversation.vue'
+import OnboardingChecklist from '../shell/OnboardingChecklist.vue'
+import type { ShellRoute } from '../../../shared/shell'
 
 const source = createAgentSource()
 
@@ -53,7 +55,7 @@ async function saveGeminiLink(url: string | null): Promise<void> {
   if (listed) listed.gemini_url = saved.gemini_url
 }
 /** 告诉主窗口外壳有几个会话在等你（图标栏的角标） */
-const emit = defineEmits<{ waiting: [count: number] }>()
+const emit = defineEmits<{ waiting: [count: number]; go: [route: ShellRoute] }>()
 const sessions = ref<AgentSessionSummary[]>([])
 const current = ref<AgentSessionSummary | null>(null)
 const t = shallowRef(reactive(new Transcript()))
@@ -1489,6 +1491,7 @@ onBeforeUnmount(() => {
           <p>{{ tr('给她一个编程或电脑任务：她会读文件、跑命令，改动前按你选的权限来。') }}</p>
           <button class="new" @click="picking = true"><Icon name="plus" :size="15" :stroke="2" />{{ tr('新任务') }}</button>
         </div>
+        <OnboardingChecklist :empty="!current" @go="emit('go', $event)" @new-task="picking = true" />
       </div>
 
       <div v-if="error" class="error" @click="error = ''">{{ error }}</div>

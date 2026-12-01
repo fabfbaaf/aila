@@ -256,7 +256,7 @@ export class IntroDirector {
     const from = this.d.main()?.getBounds()
     if (from) await this.animate(500, (t) => this.d.main()?.setBounds(lerpRect(from, normal, ease(t))))
     d.go({ page: 'tasks' })
-    d.scene({ scene: 'checklist' })
+    d.scene({ scene: 'sfx', name: 'chime' })
     await d.walk(d.home())
     d.cue({ say: INTRO_LINES.settle, ms: 6000, gesture: 'wave' })
     await this.wait(1500)
@@ -507,9 +507,7 @@ export class IntroDirector {
       if (this.mainMin) main.setMinimumSize(this.mainMin[0], this.mainMin[1])
       if (this.cancelled) main.setBounds(introMainBounds(d.workArea()))
     }
-    // 正常演完时主窗口上留着「开始用之前」那张清单（你自己关）；被跳过才把画面全撤掉
     if (this.cancelled) {
-      d.scene({ scene: 'end' })
       const pet = d.pet()
       const home = d.home()
       if (pet && !pet.isDestroyed()) {
@@ -521,6 +519,7 @@ export class IntroDirector {
     d.markDone()
     this.running = false
     this.mainMin = null
+    d.scene({ scene: 'end' })
   }
 }
 

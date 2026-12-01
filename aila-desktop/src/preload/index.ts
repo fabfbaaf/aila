@@ -4,7 +4,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import { AI_SERVICE_URL, type Bond, type ChatEvent, type ChatMessage, type LiveReply } from '../shared/chat'
 import type { MoveTarget } from '../shared/move'
 import type { StagePhase } from '../shared/entrance'
-import type { IntroCue, IntroScene } from '../shared/intro'
+import type { IntroChecklistStatus, IntroCue, IntroScene } from '../shared/intro'
 import type { UpdateInfo } from '../shared/update'
 import type { Lang, LangPref } from '../shared/i18n'
 import type {
@@ -458,6 +458,8 @@ const api = {
   introSkip: (): void => ipcRenderer.send('intro:skip'),
   /** 再看一遍开场（设置 → 桌面） */
   introReplay: (): void => ipcRenderer.send('intro:replay'),
+  introChecklistStatus: (): Promise<IntroChecklistStatus | null> => ipcRenderer.invoke('intro:checklist-status'),
+  introChecklistDismiss: (): Promise<boolean> => ipcRenderer.invoke('intro:checklist-dismiss'),
   /** 在资源管理器里显示 AI 服务的配置、模型、数据文件夹（只认这几个名字，不接受任意路径） */
   revealPath: (key: 'env' | 'models' | 'data' | 'mcp'): void => ipcRenderer.send('ai:reveal', key),
 

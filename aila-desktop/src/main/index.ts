@@ -301,6 +301,7 @@ interface Settings {
   language?: LangPref
   /** 开场演出演过了（第一次打开演一遍；设置里能再看一遍） */
   introDone?: boolean
+  introChecklistDismissed?: boolean
 }
 
 // ---------- 界面语言（shared/i18n.ts） ----------
@@ -1831,7 +1832,19 @@ function registerIpc(): void {
     if (fromCharacter(e) && (value === 'lend' || value === 'keep')) intro?.answer(value)
   })
   ipcMain.on('intro:replay', (e) => {
-    if (fromMain(e) && intro && !intro.isRunning && win) void intro.start(true)
+    if (fromMain(e) && intro && !intro.isRunning && win) {
+      saveSettings({ ...loadSettings(), introChecklistDismissed: false })
+      void intro.start(true)
+    }
+  })
+  ipcMain.handle('intro:checklist-status', (e) => fromMain(e) ? {
+    dismissed: loadSettings().introChecklistDismissed === true,
+    active: introPending || intro?.isRunning === true
+  } : null)
+  ipcMain.handle('intro:checklist-dismiss', (e) => {
+    if (!fromMain(e)) return false
+    saveSettings({ ...loadSettings(), introChecklistDismissed: true })
+    return true
   })
   ipcMain.handle('desktop:report-now', (e) => (fromMain(e) ? (desktop?.reportNow() ?? false) : false))
   ipcMain.handle('reminder:delete', (e, id: unknown) =>

@@ -10,6 +10,7 @@ import { newTaskDraft } from '../shell/intents'
 
 const fixture = vi.hoisted(() => ({ source: {} as AgentSource }))
 vi.mock('./source', () => ({ createAgentSource: () => fixture.source }))
+vi.mock('../platform/bridge', () => ({ bridge: null }))
 
 interface ViewNode {
   tag: string
