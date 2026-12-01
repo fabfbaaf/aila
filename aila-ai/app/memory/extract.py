@@ -16,14 +16,13 @@ import numpy as np
 
 from .embedder import Embedder
 from .recall import Memory, related
+from .sensitive import SENSITIVE, sensitive_reason  # noqa: F401  SENSITIVE 别的模块从这里引用
 
 KINDS = ("profile", "preference", "event", "other")
 MAX_CONTENT = 120
 CANDIDATES = 8
 # 和已有记忆相似度超过这个就算重复（同一件事换了个说法）
 DUPLICATE = 0.93
-# 密码、验证码、证件号、银行卡、手机号：一律不记
-SENSITIVE = re.compile(r"密码|口令|password|验证码|身份证|银行卡|卡号|信用卡|\d{11,}", re.IGNORECASE)
 
 SYSTEM = """你在帮「艾拉」整理她对用户的长期记忆。根据最近的对话，决定记忆要怎么更新。
 
@@ -166,7 +165,7 @@ def _clean(content: Any) -> str | None:
     if not isinstance(content, str):
         return None
     text = " ".join(content.split()).strip("。 ")
-    if len(text) < 4 or len(text) > MAX_CONTENT or SENSITIVE.search(text):
+    if len(text) < 4 or len(text) > MAX_CONTENT or sensitive_reason(text):  # 密码、证件号、银行卡……一律不记
         return None
     return text
 

@@ -40,6 +40,19 @@ export class StepStore {
     return Object.fromEntries(this.steps)
   }
 
+  /** 撤销了某一条记忆：那一步标成撤销过（对话页显示「撤销了」）。返回找到没有 */
+  markUndone(undo: string): boolean {
+    for (const list of this.steps.values()) {
+      const step = list.find((s) => s.memory?.undo === undo)
+      if (step?.memory) {
+        step.memory.undone = true
+        this.saver.schedule()
+        return true
+      }
+    }
+    return false
+  }
+
   /** 对话页点了第几步的第几个链接：查出地址（没有就是 null） */
   link(id: string, step: number, index: number): string | null {
     return this.steps.get(id)?.[step]?.links[index] ?? null
