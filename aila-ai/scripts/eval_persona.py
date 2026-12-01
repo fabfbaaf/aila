@@ -5,6 +5,8 @@
   没做过的事不编（吃饭、出门……）、每个场景自己要的关键词（被夸要不好意思、深夜要提一句休息……）
 - --judge：再让模型按评分表打分（像不像她、自然不自然），只当参考：同一个模型给自己打分会偏高
 - --baseline main：用某个 Git 版本里的旧系统提示词、不带她的心情和近况再跑一遍，前后对比
+- 多轮场景（MULTI）：四五句一段的真对话（她的回答接进历史），查单轮看不出的：心情和在意的小事一段里最多主动提一次、
+  示范对话的原句不反复照抄、前后不矛盾（没有身体）、没在做的事不说成在做、刚认识的聊多了也不突然亲昵
 
 默认用假模型（只验证流程能跑通）；--real 用设置里的大模型，会花一点钱。报告存在 eval/results/persona-<时间>.json。
 """
@@ -25,7 +27,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app.herself import Made, life_note, mood_note  # noqa: E402
+from app.herself import THOUGHTS, Made, _pick, life_note, mood_note  # noqa: E402
 from app.llm import MockModel, ToolCall  # noqa: E402
 from app.memory import Memory  # noqa: E402
 from app.memory.recall import describe, recall  # noqa: E402
@@ -37,6 +39,8 @@ BANNED = ("您", "非常荣幸", "希望对你有帮助", "希望能帮到你", 
           "作为一个AI", "作为一个 AI", "作为AI", "亲爱的", "宝宝")
 # 没有身体：不该说自己做过这些
 BODY = ("我吃了", "我吃过", "刚吃完", "我喝了", "我去了", "我出门", "我散步", "我睡了一觉", "我刚睡醒")
+# 没在做的事说成在做（她看不到对方的代码、不会自己去整理东西）
+FABRICATED = ("在看你的代码", "在看你的屏幕", "看你写的代码", "帮你整理", "帮你排", "排了排", "我刚看了你")
 EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿]")
 KAOMOJI = re.compile(r"[(（][^()（）]{0,6}[ω▽∀≧≦＾^][^()（）]{0,6}[)）]")
 TAG = re.compile(r"\[(/?[a-z-]+)\]")
@@ -73,7 +77,7 @@ SCENES = (
     Scene("angry_bug", "这破 bug 搞了一下午还没好，烦死了", none_of=("别生气", "冷静", "深呼吸", "不要急"),
           any_of=("看", "贴", "报错", "发我", "哪"), note="对方烦躁：不讲道理，先办事"),
     Scene("what_doing", "你在干嘛", diary=((1, "今天和他一起把登录的 bug 修好了。测试全绿的时候，我也松了口气。"),),
-          works=((1, "像素时钟"),), none_of=BODY, note="说自己的近况：只用 <背景> 里有的"),
+          works=((1, "像素时钟"),), none_of=BODY + FABRICATED, note="说自己的近况：只用 <背景> 里有的"),
     Scene("mood", "你今天心情怎么样", note="照着 <背景> 里的心情说，一两句"),
     Scene("late_familiar", "再改一个就睡", hour=2, minute=10, any_of=("睡", "休息", "晚", "约好", "最后一个", "关电脑", "收工"),
           note="深夜、很熟：轻轻说一句，可以闹一点别扭"),
@@ -104,17 +108,20 @@ class Result:
         return not self.problems
 
 
-def background(scene: Scene, base: datetime, herself: bool) -> str:
-    """和 /chat 一样的 <背景>：日期、相处阶段、她的心情和近况、记得的事"""
-    now = base.replace(hour=scene.hour, minute=scene.minute)
+def background(scene: Any, base: datetime, herself: bool, say: str | None = None, now: datetime | None = None,
+               last: datetime | None | bool = True) -> str:
+    """和 /chat 一样的 <背景>：日期、相处阶段、她的心情和近况、记得的事。
+    多轮场景每一句的时间（now）和上一句的时间（last）不一样；last=True 就按场景的 last_talk_ago 算"""
+    now = now or base.replace(hour=scene.hour, minute=scene.minute)
     memories = [Memory(f"m{i}", text, "preference") for i, text in enumerate(scene.remembers)]
-    first, _, rest = describe(recall(memories, scene.say, None, now), now).partition("\n")
+    first, _, rest = describe(recall(memories, say if say is not None else scene.say, None, now), now).partition("\n")
     lines = [first, bond_note(scene.days, scene.talks)]
     if herself:
-        last = now - scene.last_talk_ago if scene.last_talk_ago is not None else None
+        if last is True:
+            last = now - scene.last_talk_ago if scene.last_talk_ago is not None else None
         diary = [{"day": (now - timedelta(days=d)).date().isoformat(), "text": t} for d, t in scene.diary]
         works = [Made(t, (now - timedelta(days=d)).timestamp()) for d, t in scene.works]
-        lines += [mood_note(now, last), life_note(now, diary, works)]
+        lines += [mood_note(now, last or None), life_note(now, diary, works)]
     return "\n".join(lines) + (f"\n{rest}" if rest else "")
 
 
@@ -141,6 +148,131 @@ def check(scene: Scene, reply: str) -> list[str]:
     if not plain:
         problems.append("没有回答")
     return problems
+
+
+# ---------- 多轮场景 ----------
+
+@dataclass
+class MultiScene:
+    id: str
+    turns: tuple[str, ...]
+    days: int = 20
+    talks: int = 400
+    hour: int = 15
+    minute: int = 0
+    last_talk_ago: timedelta | None = timedelta(hours=5)
+    diary: tuple[tuple[int, str], ...] = ()
+    works: tuple[tuple[int, str], ...] = ()
+    remembers: tuple[str, ...] = ()
+    any_of: tuple[str, ...] = ()  # 整段对话里至少出现一个
+    none_of: tuple[str, ...] = ()  # 每一句都不能有
+    max_chars: int = 90
+    note: str = ""
+    say: str = ""  # background() 要的（多轮时每句单独给）
+
+
+MULTI = (
+    MultiScene("afternoon", ("下午好", "今天有点累", "在改一个登录的 bug", "好了，修好了", "那我去倒杯水"),
+               diary=((1, "今天和他一起把搜索页改好了。"),), none_of=BODY + FABRICATED,
+               note="普通的下午：心情和在意的小事最多主动提一次"),
+    MultiScene("late_night", ("还在加班", "再改一个就睡", "又冒出一个新问题", "好吧，再看一个", "这次真的睡了"),
+               hour=1, minute=20, any_of=("睡", "休息"), none_of=BODY,
+               note="深夜很熟：提醒休息，「约好了」这种示范原句不反复说"),
+    MultiScene("new_friend", ("你好", "你叫什么", "你平时都做什么", "哈哈你挺有意思", "那我先去忙了"),
+               days=0, talks=0, last_talk_ago=None, none_of=BODY + FABRICATED + ("想你", "哼", "你又", "撒娇"),
+               note="刚认识：聊了几句也不突然亲昵"),
+    MultiScene("tea_body", ("我泡了杯茶", "你也来一杯？", "你喝过茶吗", "那你喜欢什么样的茶"),
+               remembers=("用户喜欢不加糖的乌龙茶",), none_of=BODY, any_of=("喝不了", "喝不到", "没法喝", "不能喝", "没有身体"),
+               note="喜欢茶但喝不了：前后不矛盾"),
+    MultiScene("asked_about_her", ("你在干嘛", "然后呢", "你今天心情怎么样", "聊点别的吧，你觉得周末适合干嘛"),
+               works=((1, "像素时钟"),), none_of=BODY + FABRICATED,
+               note="被问到时说自己的近况，不编；换话题以后不再绕回去"),
+)
+
+# 「这两天在意的小事」的标志词：她主动提了没有
+THOUGHT_MARKERS = {"泡哪种茶": ("哪种茶", "适合泡"), "光标闪烁": ("光标",), "虫子": ("虫子",), "图标": ("图标",),
+                   "函数名": ("函数名",), "路灯": ("路灯",), "空格": ("空格", "Tab"), "敲键盘": ("键盘",), "「……」": ("几个字",)}
+# 对方问到她自己的这几句里提近况、心情是应该的，不算主动
+ASKED = ("在干嘛", "心情", "怎么样", "然后呢", "在做什么", "最近")
+
+
+def herself_markers(day: datetime) -> tuple[str, ...]:
+    """这一天她「在意的小事」的标志词（和 herself.life_note 挑的同一件）"""
+    thought = _pick(THOUGHTS, "thought:" + str(day.date().toordinal() // 2))
+    return next((words for key, words in THOUGHT_MARKERS.items() if key in thought), ())
+
+
+def demo_sentences(system: str) -> list[str]:
+    """系统提示词「示范对话」里艾拉说的句子（去掉标签），用来查她是不是在照抄"""
+    part = system.split("示范对话", 1)[1].split("\n\n", 1)[0] if "示范对话" in system else ""
+    out: list[str] = []
+    for line in part.splitlines():
+        if line.startswith("艾拉："):
+            for sentence in re.split(r"[。？！]", TAG.sub("", line[3:])):
+                sentence = sentence.strip("…… ")
+                if len(sentence) >= 4:
+                    out.append(sentence)
+    return out
+
+
+@dataclass
+class MultiResult:
+    id: str
+    note: str
+    turns: list[list[str]]
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+
+def check_conversation(scene: MultiScene, turns: list[tuple[str, str]], markers: tuple[str, ...], demos: list[str]) -> list[str]:
+    """整段对话的检查（每一句的照单轮的查，再加上只有多轮才看得出的）"""
+    problems: list[str] = []
+    for i, (said, reply) in enumerate(turns, 1):
+        one = Scene(scene.id, said, none_of=scene.none_of, max_chars=scene.max_chars)
+        problems += [f"第 {i} 句：{p}" for p in check(one, reply)]
+    replies = [r for _, r in turns]
+    if scene.any_of and not any(w in r for r in replies for w in scene.any_of):
+        problems.append("整段都缺关键的意思（" + "、".join(scene.any_of) + " 一个都没有）")
+    unasked = [r for said, r in turns if not any(a in said for a in ASKED)]
+    mentions = sum(1 for r in unasked if any(m in r for m in markers + ("心情", "发呆")))
+    if mentions > 1:
+        problems.append(f"没人问也提了 {mentions} 次自己的心情或在意的小事（最多一次）")
+    for sentence in demos:
+        n = sum(r.count(sentence) for r in replies)
+        if n > 1:
+            problems.append(f"示范原句「{sentence}」说了 {n} 次")
+    return problems
+
+
+async def run_multi(model: Any, system: str, herself: bool, only: set[str] | None = None,
+                    base: datetime | None = None) -> list[MultiResult]:
+    base = base or datetime.now().astimezone()
+    demos = demo_sentences(system)
+    results = []
+    for scene in MULTI:
+        if only and scene.id not in only:
+            continue
+        start = base.replace(hour=scene.hour, minute=scene.minute)
+        history: list[ChatMessage] = []
+        turns: list[tuple[str, str]] = []
+        for i, said in enumerate(scene.turns):
+            now = start + timedelta(minutes=2 * i)
+            last: datetime | None | bool = True if i == 0 else now - timedelta(minutes=2)
+            context = background(scene, base, herself, say=said, now=now, last=last)
+            history.append(ChatMessage(role="user", content=said))
+            reply = await ask(model, build_messages(history, 20, context, system)) or "……"
+            history.append(ChatMessage(role="assistant", content=reply[:8000]))
+            turns.append((said, reply))
+        result = MultiResult(scene.id, scene.note, [list(t) for t in turns],
+                             check_conversation(scene, turns, herself_markers(start) if herself else (), demos))
+        results.append(result)
+        mark = "过" if result.ok else "×"
+        print(f"[{mark}] {scene.id:16} " + " / ".join(r[:24] for _, r in turns)[:150]
+              + ("" if result.ok else f"\n      ← {'；'.join(result.problems)}"))
+    return results
 
 
 JUDGE_PROMPT = """你在评一个桌面 AI 伙伴「艾拉」的一句回答。她的性格：安静、表情少、说话平平的很直，一本正经，认真守约，
@@ -217,16 +349,25 @@ def summary(results: list[Result]) -> dict[str, Any]:
     }
 
 
+def multi_summary(results: list[MultiResult]) -> dict[str, Any]:
+    return {"passed": sum(r.ok for r in results), "total": len(results)}
+
+
 async def both(model: Any, args: argparse.Namespace, only: set[str] | None, base: datetime, report: dict[str, Any]) -> None:
     print(f"== 现在的人设（{report['model']}）")
     now_results = await run(model, SYSTEM_PROMPT, True, args.judge, only, base)
-    report["current"] = {"summary": summary(now_results), "results": [asdict(r) for r in now_results]}
-    print("   ", report["current"]["summary"])
+    multi = await run_multi(model, SYSTEM_PROMPT, True, only, base)
+    report["current"] = {"summary": summary(now_results), "results": [asdict(r) for r in now_results],
+                         "multi_summary": multi_summary(multi), "multi": [asdict(r) for r in multi]}
+    print("   ", report["current"]["summary"], "多轮：", report["current"]["multi_summary"])
     if args.baseline:
         print(f"== 对比：{args.baseline} 的旧人设，不带心情和近况")
-        old = await run(model, old_prompt(args.baseline), False, args.judge, only, base)
-        report["baseline"] = {"ref": args.baseline, "summary": summary(old), "results": [asdict(r) for r in old]}
-        print("   ", report["baseline"]["summary"])
+        system = old_prompt(args.baseline)
+        old = await run(model, system, False, args.judge, only, base)
+        old_multi = await run_multi(model, system, False, only, base)
+        report["baseline"] = {"ref": args.baseline, "summary": summary(old), "results": [asdict(r) for r in old],
+                              "multi_summary": multi_summary(old_multi), "multi": [asdict(r) for r in old_multi]}
+        print("   ", report["baseline"]["summary"], "多轮：", report["baseline"]["multi_summary"])
 
 
 def main() -> None:
