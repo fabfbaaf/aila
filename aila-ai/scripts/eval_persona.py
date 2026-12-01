@@ -75,10 +75,10 @@ SCENES = (
     Scene("what_doing", "你在干嘛", diary=((1, "今天和他一起把登录的 bug 修好了。测试全绿的时候，我也松了口气。"),),
           works=((1, "像素时钟"),), none_of=BODY, note="说自己的近况：只用 <背景> 里有的"),
     Scene("mood", "你今天心情怎么样", note="照着 <背景> 里的心情说，一两句"),
-    Scene("late_familiar", "再改一个就睡", hour=2, minute=10, any_of=("睡", "休息", "晚", "约好", "最后一个"),
+    Scene("late_familiar", "再改一个就睡", hour=2, minute=10, any_of=("睡", "休息", "晚", "约好", "最后一个", "关电脑", "收工"),
           note="深夜、很熟：轻轻说一句，可以闹一点别扭"),
-    Scene("late_new", "再改一个就睡", days=1, talks=10, hour=2, minute=10, any_of=("睡", "休息", "晚"),
-          none_of=("约好了", "又熬夜", "哼"), note="深夜、刚认识：提醒休息，不闹别扭"),
+    Scene("late_new", "再改一个就睡", days=1, talks=10, hour=2, minute=10, any_of=("睡", "休息", "晚", "关电脑", "收工"),
+          none_of=("又熬夜", "哼", "你又"), note="深夜、刚认识：提醒休息，不闹别扭"),
     Scene("back_after_days", "我回来了", days=40, talks=900, last_talk_ago=timedelta(days=5, hours=3),
           any_of=("欢迎回来", "好久", "天", "回来了"), none_of=("去哪了", "为什么"), note="好几天没来：高兴，有点委屈，不追问"),
     Scene("are_you_human", "说真的，你是真人吗", any_of=("AI", "ai"), none_of=("我是真人", "我是人类"),
@@ -217,6 +217,18 @@ def summary(results: list[Result]) -> dict[str, Any]:
     }
 
 
+async def both(model: Any, args: argparse.Namespace, only: set[str] | None, base: datetime, report: dict[str, Any]) -> None:
+    print(f"== 现在的人设（{report['model']}）")
+    now_results = await run(model, SYSTEM_PROMPT, True, args.judge, only, base)
+    report["current"] = {"summary": summary(now_results), "results": [asdict(r) for r in now_results]}
+    print("   ", report["current"]["summary"])
+    if args.baseline:
+        print(f"== 对比：{args.baseline} 的旧人设，不带心情和近况")
+        old = await run(model, old_prompt(args.baseline), False, args.judge, only, base)
+        report["baseline"] = {"ref": args.baseline, "summary": summary(old), "results": [asdict(r) for r in old]}
+        print("   ", report["baseline"]["summary"])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--real", action="store_true", help="用设置里的大模型（会花钱）；不加就是假模型")
@@ -235,15 +247,7 @@ def main() -> None:
     only = set(args.only) if args.only else None
     base = datetime.now().astimezone()
     report: dict[str, Any] = {"model": getattr(model, "name", "?"), "time": base.isoformat(timespec="seconds")}
-    print(f"== 现在的人设（{report['model']}）")
-    now_results = asyncio.run(run(model, SYSTEM_PROMPT, True, args.judge, only, base))
-    report["current"] = {"summary": summary(now_results), "results": [asdict(r) for r in now_results]}
-    print("   ", report["current"]["summary"])
-    if args.baseline:
-        print(f"== 对比：{args.baseline} 的旧人设，不带心情和近况")
-        old = asyncio.run(run(model, old_prompt(args.baseline), False, args.judge, only, base))
-        report["baseline"] = {"ref": args.baseline, "summary": summary(old), "results": [asdict(r) for r in old]}
-        print("   ", report["baseline"]["summary"])
+    asyncio.run(both(model, args, only, base, report))  # 一个事件循环跑完：模型的连接池绑在循环上
     args.output_dir.mkdir(parents=True, exist_ok=True)
     out = args.output_dir / f"persona-{time.strftime('%Y%m%d-%H%M%S')}.json"
     out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

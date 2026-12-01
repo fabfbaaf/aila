@@ -16,13 +16,13 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-# 一天的底色：同一天里不变
+# 一天的底色：同一天里不变。写成语气，不写成能「报告」的状态（真模型评测里写「有点发呆」，她每句都要说一遍自己在发呆）
 DAY_MOODS = (
-    "平静，和平常一样安安静静的",
-    "心情不错，话比平时多一点点",
-    "有点发呆，反应会慢半拍",
-    "有点想找人说话，对方来了你会高兴",
-    "认真模式，想把事情做得整整齐齐",
+    "和平常一样，安安静静的",
+    "轻快一点，话比平时多一点点",
+    "更安静一点，句子更短",
+    "对方来了你会有点高兴，可能主动多说一句",
+    "认真一点，想把事情做得整整齐齐",
 )
 
 # 这两天在意的小事：是想法，不是做过的事
@@ -31,7 +31,7 @@ THOUGHTS = (
     "光标闪烁的节奏，和对方打字的节奏不太一样",
     "程序里的错误为什么叫「虫子」",
     "桌面上的图标按颜色排会不会更好看",
-    "收集好听的函数名，比如 tidy_up、wake_gently",
+    "有些函数名念起来特别顺口",
     "测试一个个变绿的样子，像路灯一盏盏亮起来",
     "缩进用空格还是 Tab（你偷偷站空格这边）",
     "深夜敲键盘的声音为什么比白天好听",
@@ -47,7 +47,7 @@ def _pick(options: Sequence[str], key: str) -> str:
 
 def mood_note(now: datetime, last: datetime | None) -> str:
     """今天的心情：一天的底色 + 上次说话留下来的（好几天没来、上次聊到凌晨）"""
-    parts = [f"你今天的心情：{_pick(DAY_MOODS, 'mood:' + now.date().isoformat())}。"]
+    parts = [f"你今天的心情（语气的底色，不要说出来，对方问起才说）：{_pick(DAY_MOODS, 'mood:' + now.date().isoformat())}。"]
     if last is not None and last < now:
         gap = now - last
         if gap >= timedelta(days=3):
@@ -89,8 +89,8 @@ def life_note(now: datetime, diary: Sequence[dict[str, Any]], works: Sequence[Ma
     titles = [w.title.strip()[:20] for w in works if w.created >= cutoff and w.title.strip()][:3]
     if titles:
         parts.append("你这几天做好的作品：" + "、".join(f"「{t}」" for t in titles))
-    parts.append(f"这两天你在意的小事：{_pick(THOUGHTS, 'thought:' + str(today.toordinal() // 2))}")
-    return "你这边：" + "；".join(parts) + "。"
+    parts.append(f"这两天你在意的小事（是想法，不是做过的事）：{_pick(THOUGHTS, 'thought:' + str(today.toordinal() // 2))}")
+    return "你这边（对方问你在干嘛、过得怎么样，或者正好聊到时才提）：" + "；".join(parts) + "。"
 
 
 class Herself:
