@@ -15,7 +15,7 @@ from app.voice.engines import EarConfig, Ears, missing_files  # noqa: E402
 from app.voice.tts import TtsConfig, Voice  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
-    bool(missing_files(MODELS)) or not (MODELS / "vits-melo-tts-zh_en").exists(),
+    bool(missing_files(MODELS)) or not (MODELS / "vits-melo-tts-zh_en" / "model.onnx").exists(),  # 只有空文件夹（没下完）也算没下载
     reason="没有下载语音模型（scripts/download_models.py）",
 )
 
