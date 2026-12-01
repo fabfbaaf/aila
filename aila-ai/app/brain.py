@@ -301,7 +301,13 @@ class AgentBrain:
         if inner is not None:
             tool_call, title = inner, str(inner.title)
         names = {s["name"] for s in self._specs}
-        own = any(title.startswith(p) and title[len(p):] in names for p in (f"mcp.{SERVER_NAME}.", f"mcp__{SERVER_NAME}__"))
+        prefixes = (f"mcp.{SERVER_NAME}.", f"mcp__{SERVER_NAME}__")
+        tool_name = title
+        if self.engine.id == "antigravity":
+            # 反重力的 ACP 标题是 Run mcp_aila_chat_browser_open。
+            tool_name = title.removeprefix("Run ")
+            prefixes += (f"mcp_{SERVER_NAME}_",)
+        own = any(tool_name.startswith(p) and tool_name[len(p):] in names for p in prefixes)
         raw = getattr(tool_call, "raw_input", None)
         command = isinstance(raw, dict) and (raw.get("command") or raw.get("cmd"))
         wanted = "allow_once" if own and not command else "reject_once"
