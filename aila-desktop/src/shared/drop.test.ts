@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attachMessage, classify, clipboardMessage, fileMessage, isSecretName, MAX_ATTACH_TOTAL, MAX_CONTENT, MAX_FILE_BYTES, mentionNote, mentionQuery, mentionsClipboard, ocrBlock, redact } from './drop'
+import { attachMessage, classify, clipboardMessage, fileMessage, isSecretName, MAX_ATTACH_TOTAL, MAX_CONTENT, MAX_FILE_BYTES, mentionNote, mentionQuery, mentionsClipboard, ocrBlock, redact, taskFromDraft } from './drop'
 
 const bytes = (s: string): Uint8Array => new TextEncoder().encode(s)
 
@@ -92,5 +92,25 @@ describe('主窗口对话框里塞进来的东西', () => {
     expect(mentionQuery('发给 a@b')).toBeNull()
     expect(mentionQuery('@shop 好了 ')).toBeNull()
     expect(mentionQuery('没有')).toBeNull()
+  })
+})
+
+describe('对话里这句话开成任务', () => {
+  const mentions = [
+    { kind: 'project' as const, name: 'shop', ref: 'C:/work/shop' },
+    { kind: 'task' as const, name: '修购物车', ref: 's1' },
+    { kind: 'project' as const, name: 'blog', ref: 'D:/blog' }
+  ]
+
+  it('带上话里还 @ 着的最后一个项目；删掉了的 @ 不算', () => {
+    expect(taskFromDraft('  @shop 加个打折函数 ', mentions)).toEqual({ goal: '@shop 加个打折函数', project: { name: 'shop', path: 'C:/work/shop' } })
+    expect(taskFromDraft('先看 @shop 再改 @blog 首页', mentions)?.project?.path).toBe('D:/blog')
+    expect(taskFromDraft('改首页（原来 @ 过 blog，删掉了）', mentions)?.project).toBeNull()
+    expect(taskFromDraft('看看 @修购物车 的进度', mentions)?.project).toBeNull() // 任务不是项目
+    expect(taskFromDraft('发给 me@shop', mentions)?.project).toBeNull()
+  })
+
+  it('没写字就不开', () => {
+    expect(taskFromDraft('   ', mentions)).toBeNull()
   })
 })

@@ -12,22 +12,25 @@
  * - 她每句回答下面能展开看做了哪几步（查了什么、读了哪些网页）；链接只交「第几句、第几步、第几个」，主进程查出地址再开
  * - 往对话里塞东西：拖文件进来（和拖到她身上一样检查：密钥文件、二进制不看，Excel / PPT 先转成文字，内容打码）、
  *   粘贴截图（本机认出里面的字，填进输入框你看过再发，图不发给大模型）、打「@」引用项目或任务（句末加一段引用，她自己去查）
+ * - 「开成任务」：输入框里这句话交给任务页，开新任务的弹窗里填好（@ 了项目就在那个项目里），你按回车才开
  */
 import { t, lang, dateText } from '../i18n'
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { LiveReply } from '../../../shared/chat'
 import { shortLink, type ChatStep } from '../../../shared/steps'
 import type { StoredMessage } from '../../../shared/cloud'
-import { attachMessage, mentionNote, mentionQuery, ocrBlock, type DropInfo, type Mention } from '../../../shared/drop'
+import { attachMessage, mentionNote, mentionQuery, ocrBlock, taskFromDraft, type DropInfo, type Mention } from '../../../shared/drop'
+import type { ShellRoute } from '../../../shared/shell'
 import { renderMarkdown } from '../agent/markdown'
 import { bridge } from '../platform/bridge'
 import { cleanText, groupHistory, timeOf } from './historyView'
-import { chatDraftRequest, chatQueryRequest } from './intents'
+import { chatDraftRequest, chatQueryRequest, newTaskDraft } from './intents'
 import BrandMark from '../theme/BrandMark.vue'
 import ModelPicker from '../agent/ModelPicker.vue'
 import { AILA, chatPick, chatUpdate, samePick, stillLoading, type ModelPick } from '../agent/models'
 import type { AgentEngine, ModelGroup } from '../../../shared/agent'
 
+const emit = defineEmits<{ go: [route: ShellRoute] }>()
 const messages = ref<StoredMessage[]>([])
 /** 她每句回答做了哪几步（按回答的 id；只有本机记过的才有） */
 const steps = ref<Record<string, ChatStep[]>>({})
@@ -144,6 +147,17 @@ function redo(): void {
 }
 
 /** 改你上一句：填进输入框，发出去的时候换掉原来那句和她后面的回答 */
+/** 这句话开成任务：交给任务页的「开一个新任务」（话和 @ 的项目填好），输入框清空 */
+function toTask(): void {
+  const draftTask = taskFromDraft(draft.value, mentions.value)
+  if (!draftTask) return
+  newTaskDraft.value = draftTask
+  draft.value = ''
+  mentions.value = []
+  menu.value = []
+  emit('go', { page: 'tasks' })
+}
+
 const editing = ref(false)
 async function startEdit(m: StoredMessage): Promise<void> {
   if (replying.value) return
@@ -541,6 +555,13 @@ onBeforeUnmount(() => {
         @pick="pickModel"
       />
       <button v-if="replying" class="ghost" :title="t('让她别说了')" @click="bridge?.chatStop()">{{ t('停下') }}</button>
+      <button
+        v-if="draft.trim() && !editing"
+        type="button"
+        class="ghost to-task"
+        :title="t('把这句话交给任务页开一个任务（@ 了项目就在那个项目里做），你确认了再开')"
+        @click="toTask"
+      >{{ t('开成任务') }}</button>
       <button class="primary" :disabled="(!draft.trim() && !attachments.length) || sending" @click="send">{{ t('发送') }}</button>
     </footer>
   </div>

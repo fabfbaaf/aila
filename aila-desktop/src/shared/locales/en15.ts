@@ -93,4 +93,6 @@ export const EN15: Record<string, string> = {
   "花费上限 {v} 元": "Spending limit ¥{v}",
   "花费不限": "No spending limit",
   "先选一个项目，或者「选择其他文件夹…」": "Pick a project first, or use \"Choose another folder…\"",
+  "开成任务": "Make it a task",
+  "把这句话交给任务页开一个任务（@ 了项目就在那个项目里做），你确认了再开": "Hand this message to the Tasks page as a new task (in the @-mentioned project); it starts once you confirm",
 }

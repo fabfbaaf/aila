@@ -6,6 +6,7 @@ import type { AgentSource } from './source'
 import type { Transcript } from './fold'
 import AgentApp from './AgentApp.vue'
 import { lang } from '../i18n'
+import { newTaskDraft } from '../shell/intents'
 
 const fixture = vi.hoisted(() => ({ source: {} as AgentSource }))
 vi.mock('./source', () => ({ createAgentSource: () => fixture.source }))
@@ -539,5 +540,26 @@ describe('一句话开任务', () => {
     await settle()
     expect(fixture.source.create).toHaveBeenCalledWith(summary().cwd, 'ask', false, null, 'project', null, '', [])
     expect(fixture.source.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('对话页开成任务', () => {
+  it('开新任务的弹窗里填好那句话和项目（没在列表里的项目放最前面），回车才开', async () => {
+    const created = { ...summary(), id: 'fromchat', cwd: 'E:/side/blog', running: false, events: 1 }
+    vi.mocked(fixture.source.create).mockResolvedValue(created)
+    const original = fixture.source.get
+    fixture.source.get = vi.fn(async (sid: string) => (sid === 'fromchat' ? { ...created, events: [{ type: 'start', seq: 0, mode: 'ask' }] } : original(sid))) as typeof original
+    newTaskDraft.value = { goal: '@blog 首页加个标题', project: { name: 'blog', path: 'E:/side/blog' } }
+    await settle()
+    expect(newTaskDraft.value).toBeNull()
+    const picker = byClass(root, 'picker')
+    const chips = all(picker, (el) => el.tag === 'button' && el.props.role === 'radio')
+    expect(chips[0].props.title).toBe('E:/side/blog')
+    expect(chips[0].props['aria-checked']).toBe(true)
+    expect(fixture.source.create).not.toHaveBeenCalled()
+    await byClass(picker, 'start-new').props.onClick()
+    await settle()
+    expect(fixture.source.create).toHaveBeenCalledWith('E:/side/blog', 'ask', false, null, 'project', null, '', [])
+    expect(fixture.source.send).toHaveBeenCalledWith('fromchat', '首页加个标题')
   })
 })
