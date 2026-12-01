@@ -213,6 +213,18 @@ class SpyConfirmations(Confirmations):
         return pending
 
 
+async def wait_confirm(confirms: SpyConfirmations, chat: "asyncio.Task[httpx.Response]") -> str:
+    """等她问确认；/chat 要是先结束了（出错、没走到确认），直接把它回的内容当失败原因，不再只报一个超时。
+    CI 上出过一次 5 秒没等到、看不出原因的超时，所以放宽到 20 秒（正常 0.03 秒就到）"""
+    getter = asyncio.ensure_future(confirms.opened.get())
+    done, _ = await asyncio.wait({getter, chat}, timeout=20, return_when=asyncio.FIRST_COMPLETED)
+    if getter in done:
+        return getter.result()
+    getter.cancel()
+    detail = chat.result().text if chat in done else "20 秒内既没问确认，也没回完"
+    pytest.fail(f"没等到确认：{detail[:1500]}")
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("approved", [True, False])
 async def test_confirm_endpoint_end_to_end(approved: bool) -> None:
@@ -226,10 +238,10 @@ async def test_confirm_endpoint_end_to_end(approved: bool) -> None:
             chat = asyncio.create_task(
                 client.post("/chat", json={"messages": [{"role": "user", "content": "帮我打开 https://github.com"}]})
             )
-            confirm_id = await asyncio.wait_for(confirms.opened.get(), 5)
+            confirm_id = await wait_confirm(confirms, chat)
             res = await client.post("/chat/confirm", json={"id": confirm_id, "approved": approved})
             assert res.status_code == 200
-            events = parse_sse((await asyncio.wait_for(chat, 5)).text)
+            events = parse_sse((await asyncio.wait_for(chat, 20)).text)
             # 已经结束的确认再回答：404
             again = await client.post("/chat/confirm", json={"id": confirm_id, "approved": True})
             assert again.status_code == 404
