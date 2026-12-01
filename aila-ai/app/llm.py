@@ -207,6 +207,14 @@ class MockModel:
                 where = re.search(r"在\s*([A-Za-z0-9_.\-]+)\s*(?:项目)?里", task)  # 「在 demo 里……」
                 args = {"task": task, **({"project": where.group(1)} if where else {})}
                 call = ToolCall("mock-coding", "coding_task", json.dumps(args, ensure_ascii=False))
+            elif (m := re.match(r"(?:请)?(记住|忘掉)[，,：:\s]*(.+)", text)) and {"remember", "forget"} <= names:  # 当场记、忘
+                reply = "[nod]好。"
+                what = m.group(2).strip(" 。.")
+                if m.group(1) == "记住":
+                    content = "用户" + what[1:] if what.startswith("我") else what
+                    call = ToolCall("mock-remember", "remember", json.dumps({"content": content}, ensure_ascii=False))
+                else:
+                    call = ToolCall("mock-forget", "forget", json.dumps({"what": what}, ensure_ascii=False))
             elif (m := re.search(r"(\d+)\s*分钟后.*?(?:提醒|叫)我(.*)", text)) and "set_reminder" in names:
                 reply = "[nod]好。"
                 what = m.group(2).strip(" ，。,.") or "时间到了"
@@ -261,6 +269,10 @@ def _mock_summary(tool_result: str) -> str:
             return "[nod]在任务页里做着了……[relaxed]做完告诉你。"
         if line.startswith("记好了："):
             return f"{line[4:].split('提醒用户')[0].strip()} 叫你。"
+        if line.startswith(("记下了：", "改好了：", "忘掉了：")):
+            return f"[nod]{line.split('。')[0]}。"
+        if line.startswith(("这件事已经记着了", "没找到相关的记忆", "这条没记")):
+            return f"[tilt]……{line.split('。')[0]}。"
         if line.startswith("有好几个项目"):
             return "[tilt]……是哪个项目呢？"
         if line.startswith("还不知道用户的项目在哪"):

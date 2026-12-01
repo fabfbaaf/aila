@@ -367,7 +367,7 @@ describe('Conversation 的重说一遍、改了再发、做了哪几步', () => 
     const { conv, transport, saved, removed, talk } = chat()
     expect(conv.regenerate()).toBe(true)
     expect(removed).toEqual([saved[1].id])
-    expect(transport.sent.at(-1)).toEqual([{ role: 'user', content: '运费多少' }])
+    expect(transport.sent.at(-1)?.map(({ role, content }) => ({ role, content }))).toEqual([{ role: 'user', content: '运费多少' }]) // 还带着编号（主进程查「这段不记」用）
     expect(conv.regenerate()).toBe(false) // 正在说
     transport.push({ type: 'text', text: '十二块。' })
     transport.push({ type: 'done' })
@@ -385,7 +385,7 @@ describe('Conversation 的重说一遍、改了再发、做了哪几步', () => 
     expect(conv.editLast('  ')).toBe(false)
     expect(conv.editLast('到上海运费多少')).toBe(true)
     expect(removed).toEqual([saved[0].id, saved[1].id])
-    expect(transport.sent.at(-1)).toEqual([{ role: 'user', content: '到上海运费多少' }])
+    expect(transport.sent.at(-1)?.map(({ role, content }) => ({ role, content }))).toEqual([{ role: 'user', content: '到上海运费多少' }])
   })
 
   it('她做了哪几步：推给主窗口、跟着回答存下来，本机地址不要', () => {

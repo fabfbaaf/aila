@@ -130,6 +130,9 @@ import { CREATION_FILES, CREATION_ID, type CreationFile } from '../shared/creati
 import type { LifeState } from '../shared/studio'
 import { createMainLog } from './mainLog'
 import { characterMenu, type MenuAction, type MenuNode } from './characterMenu'
+import { IdSet, OffRecord } from './offRecord'
+import { randomUUID } from 'node:crypto'
+import { cleanChatMemoryOp } from '../shared/memoryChip'
 
 // 桌面窗口：透明、无边框、置顶，只在角色身上响应鼠标
 const WIN_WIDTH = 300
@@ -286,6 +289,26 @@ let voicePrefs: VoicePrefs = { wake: false, speak: true, watch: false }
 let cursorTimer: NodeJS.Timeout | null = null
 let drag: { cursorX: number; cursorY: number; winX: number; winY: number } | null = null
 const chats = new Map<number, AbortController>()
+/** 「这段对话不记」（main/offRecord.ts）：用到时才建（要等 app 准备好才知道 userData 在哪） */
+let offRecordStore: OffRecord | null = null
+function offRecord(): OffRecord {
+  offRecordStore ??= new OffRecord(join(app.getPath('userData'), 'off-record.json'))
+  return offRecordStore
+}
+/** 她已经在对话里当场记过、忘过的那句：后台整理记忆时跳过（不然撤销了的又被记回来） */
+let handledStore: IdSet | null = null
+function memoryHandled(): IdSet {
+  handledStore ??= new IdSet(join(app.getPath('userData'), 'memory-handled.json'))
+  return handledStore
+}
+/** 她当场记、忘的那件事怎么撤销：撤销编号 → 反着做的操作（只在这次运行里有效，最多留 200 个） */
+const memoryUndos = new Map<string, MemoryOp>()
+function keepUndo(op: MemoryOp): string {
+  const token = randomUUID()
+  memoryUndos.set(token, op)
+  while (memoryUndos.size > 200) memoryUndos.delete(memoryUndos.keys().next().value as string)
+  return token
+}
 
 // ---------- 设置：记住上次加载的模型 ----------
 
@@ -978,6 +1001,7 @@ function secretBox(): SecretBox {
 function createAccount(): Account {
   return new Account({
     dataDir: app.getPath('userData'),
+    offRecord: (id) => offRecord().has(id) || memoryHandled().has(id),
     onSaveProblem: (problem, file) =>
       mainLog.write(problem ? `存不进文件 ${file}：${problem.error}（过一会儿再试）` : `${file} 又存上了`),
     box: secretBox(),
@@ -1051,11 +1075,23 @@ async function relayChat(id: number, messages: ChatMessage[]): Promise<void> {
     // 还有用户对技能包的开关：关掉的技能包里的工具不会给大模型
     // 还有认识多久了：她按这个决定拘谨还是放松
     const extra = { memories: account?.memoriesForChat() ?? [], skills: account?.skillOverrides() ?? {}, bond: account?.bond() }
+    // 「这段不记」时说的标成 private（AI 服务不写进摘要，最新一句是的话不给记忆工具）；编号不用发过去
+    const off = offRecord()
+    const sent = messages.map(({ role, content, id }) => ({ role, content, ...(id && off.has(id) ? { private: true } : {}) }))
     await streamChat(
       AI_URL,
-      messages,
+      sent,
       controller.signal,
       (ev) => {
+        // 她当场记下、忘掉一件事：这里执行（这段不记时不执行），给窗口的是显示的话和撤销编号
+        if (ev.type === 'memory') {
+          const op = cleanChatMemoryOp(ev.op)
+          const done = op && account && !off.active() ? account.applyChatMemory(op) : null
+          if (!done) return
+          const asked = [...messages].reverse().find((m) => m.role === 'user')?.id
+          if (asked) memoryHandled().add(asked) // 这句已经当场处理了：后台整理别再从这句里记一遍
+          ev = { ...ev, label: done.label, ...(done.undo ? { undo: keepUndo(done.undo) } : {}) }
+        }
         // 她在对话里把编程任务交给了工作窗口：打开工作窗口、接上那个任务
         if (ev.type === 'agent_task') openAgent(ev.session)
         // 她带你去某一页（「这个设置在哪」）：地址只认 shell.ts 里的页面和分区
@@ -1148,7 +1184,30 @@ function registerIpc(): void {
     await shell.openExternal(url)
     return true
   })
-  app.on('before-quit', () => chatSteps.saveNow())
+  app.on('before-quit', () => {
+    chatSteps.saveNow()
+    offRecordStore?.saveNow()
+    handledStore?.saveNow()
+  })
+  // 撤销她当场记、忘的那件事（对话页上点「撤销」）：只认主窗口；撤销过的那一步标出来
+  ipcMain.handle('memory:undo', (e, token: unknown) => {
+    if (!fromMainWindow(e) || typeof token !== 'string') return false
+    const op = memoryUndos.get(token)
+    if (!op || !account) return false
+    memoryUndos.delete(token)
+    account.applyChatMemory(op)
+    chatSteps.markUndone(token)
+    mainWin?.webContents.send('history:changed')
+    return true
+  })
+  // 「这段不记」：主窗口对话页的开关（角色窗口也能看）；不传 on 就只是问现在开着没有
+  ipcMain.handle('chat:off-record', (e, on: unknown) => {
+    if (typeof on === 'boolean' && fromMainWindow(e)) {
+      offRecord().toggle(on)
+      broadcast('chat:off-record', on)
+    }
+    return offRecord().active()
+  })
   ipcMain.handle('bond:get', () => account?.bond() ?? null)
   // 从对话记录里删一句（重说一遍、改了再发）：只认角色窗口（对话在她那里跑），别的设备同步时也删
   ipcMain.on('history:remove', (e, id: unknown) => {
@@ -1158,6 +1217,7 @@ function registerIpc(): void {
   })
   ipcMain.on('history:append', (_e, m: unknown) => {
     if (isStoredMessage(m)) {
+      offRecord().note(m.id) // 「这段不记」开着：记下这句的编号
       account?.append({ id: m.id, role: m.role, content: m.content, createdAt: m.createdAt })
       mainWin?.webContents.send('history:changed')
     }

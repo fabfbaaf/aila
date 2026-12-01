@@ -178,7 +178,7 @@ export class Conversation {
   }
 
   get messages(): readonly ChatMessage[] {
-    return this.history.map(({ role, content }) => ({ role, content }))
+    return this.history.map(({ role, content, id }) => ({ role, content, id }))
   }
 
   /** 正在等用户回答的确认（没有时为 null） */
@@ -267,7 +267,7 @@ export class Conversation {
     this.behavior.setThinking(true)
     this.onBubble(heardText !== null ? `「${heardText}」\n……` : '……', null)
     // 复制一份普通对象，跨进程传输不能带 Vue 的响应式代理
-    const snapshot = this.history.map((m) => ({ role: m.role, content: m.content }))
+    const snapshot = this.history.map((m) => ({ role: m.role, content: m.content, id: m.id }))
     this.stream = this.transport.start(snapshot, (ev) => this.onEvent(ev))
     this.liveStatus = ''
     this.emitLive('waiting')
@@ -607,6 +607,20 @@ export class Conversation {
           this.emitLive()
         }
         break
+      case 'memory':
+        // 她当场记下、忘掉一件事：对话页上是一条能撤销的，气泡里也说一下
+        if (this.steps.length < MAX_STEPS && ev.label) {
+          this.steps.push({ label: ev.label, links: [], ...(ev.undo ? { memory: { undo: ev.undo } } : {}) })
+          this.emitLive()
+          const item: Item = { kind: 'status', text: ev.label }
+          if (this.voiced) {
+            this.closeSentence(true)
+            this.sentences.push({ items: [item], text: '', audio: null, requested: true })
+          } else {
+            this.queue.push(item)
+          }
+        }
+        break
       case 'confirm_end':
         // 回答过了，或者等太久 AI 服务那边放弃了
         this.endedAsks.add(ev.id)
@@ -658,7 +672,7 @@ export class Conversation {
     if (this.committed || !content || this.announcing) return
     this.committed = true
     const m = this.record('assistant', content)
-    if (this.steps.length) this.onSteps(m.id, this.steps.map((s) => ({ label: s.label, links: [...s.links] })))
+    if (this.steps.length) this.onSteps(m.id, this.steps.map((s) => ({ label: s.label, links: [...s.links], ...(s.memory ? { memory: { ...s.memory } } : {}) })))
   }
 
   private record(role: StoredMessage['role'], content: string): StoredMessage {

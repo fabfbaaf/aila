@@ -122,6 +122,11 @@ const api = {
   historySteps: (id: string, steps: ChatStep[]): void => ipcRenderer.send('history:steps', id, steps),
   historyStepsLoad: (): Promise<Record<string, ChatStep[]>> => ipcRenderer.invoke('history:steps-load'),
   chatOpenLink: (id: string, step: number, index: number): Promise<boolean> => ipcRenderer.invoke('chat:open-link', id, step, index),
+  /** 撤销她在对话里当场记、忘的一件事（对话页上的「撤销」，撤销编号是主进程给的） */
+  memoryUndo: (token: string): Promise<boolean> => ipcRenderer.invoke('memory:undo', token),
+  /** 「这段对话不记」：传 on 是开关（只认主窗口），不传就是问现在开着没有 */
+  chatOffRecord: (on?: boolean): Promise<boolean> => ipcRenderer.invoke('chat:off-record', on),
+  onChatOffRecord: (cb: (on: boolean) => void): Unsubscribe => listen('chat:off-record', cb),
   /** 主窗口对话框：拖进来的文件先检查、再读；粘贴的截图在本机认字 */
   chatAttachInspect: (paths: string[]): Promise<DropInfo[]> => ipcRenderer.invoke('chat:attach-inspect', paths),
   chatAttachRead: (path: string): Promise<string | null> => ipcRenderer.invoke('chat:attach-read', path),
