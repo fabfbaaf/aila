@@ -106,4 +106,7 @@ export const EN15: Record<string, string> = {
   "，没装就用艾拉的形象。Live2D 模型只认 Cubism 3 以后的格式（.model3.json）；挥手、伸懒腰在 Live2D 上只有头和表情的动作。": " in aila-desktop; without it she uses Aila's look. Live2D models must be Cubism 3 or later (.model3.json); waving and stretching only move the head and face on Live2D.",
   "点左上角的「新任务」，给她一个编程或电脑任务：她会读文件、跑命令，改动前按你选的权限来。": "Click \"New task\" at the top left to give her a coding or computer task: she reads files and runs commands, and asks before changes according to the permission you pick.",
   "去「项目 → 列表」添加项目": "Add a project under Projects → List",
+  人设补充: "Persona notes",
+  "比如：喜欢猫；怕打雷；累了会说「充电中」。不填就是她本来的样子。": "e.g. likes cats; scared of thunder; says \"recharging\" when tired. Leave empty to keep her as she is.",
+  "她的性格底子是安静、认真、有点笨拙、喜欢茶。这里写的喜好、习惯、说话方式会加在上面；安全和确认的规则不变。": "At heart she is quiet, earnest, a little clumsy and fond of tea. Likes, habits and ways of speaking written here are added on top; safety and confirmation rules stay the same.",
 }

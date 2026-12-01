@@ -177,6 +177,10 @@ class Studio:
             self._save(works)
         return sorted(works, key=lambda w: -w.created)
 
+    def finished(self) -> list[Work]:
+        """做好的作品，不刷新状态（对话的 <背景> 每句话都要读，得轻）"""
+        return [w for w in self._load() if w.status == "done"]
+
     def get(self, work_id: str) -> Work:
         w = next((w for w in self.works() if w.id == work_id), None)
         if w is None:

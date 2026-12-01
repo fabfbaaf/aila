@@ -39,9 +39,10 @@ from .runtime.mock import MockCoderModel
 from .runtime.runner import Runtime
 from .code import CodeProjects
 from .diary import Diary
+from .herself import Herself, Made
 from .review import Reviews
 from .extensions import ExtensionStore
-from .persona import persona_addendum
+from .persona import persona_addendum, read_profile
 from .studio import Studio
 from .tools import Skill, SkillRegistry
 from .tools.browser import browse_skill, browser_skill
@@ -318,7 +319,8 @@ def get_code_projects() -> CodeProjects:
 
 def _persona() -> str:
     """设置里调的性格（每次现读：改了设置马上生效）"""
-    return persona_addendum(settings.persona_style, settings.persona_call, settings.persona_catchphrase, settings.language)
+    return persona_addendum(settings.persona_style, settings.persona_call, settings.persona_catchphrase, settings.language,
+                            read_profile(settings.data_dir))
 
 
 @lru_cache
@@ -331,6 +333,13 @@ def get_studio() -> Studio:
 def get_diary() -> Diary:
     """她的日记（data/diary），一天一篇"""
     return Diary(settings.data_dir, lambda: get_model(), _persona)
+
+
+@lru_cache
+def get_herself() -> Herself:
+    """她自己这边：心情和近况（日记、做好的作品），每次对话放进 <背景>"""
+    return Herself(settings.data_dir, lambda: get_diary().entries(5),
+                   lambda: [Made(w.title, w.created) for w in get_studio().finished()])
 
 
 def get_reviews() -> Reviews:

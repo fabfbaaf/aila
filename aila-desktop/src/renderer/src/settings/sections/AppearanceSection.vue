@@ -13,9 +13,10 @@ const builtin = computed(() => builtinChoice(store.modelPath))
 const fileName = computed(() => (builtin.value ? '' : store.modelPath?.split(/[\\/]/).pop() ?? ''))
 
 // 性格：存在 AI 服务的设置里（她说话用的提示词在那边），改了从下一句话起生效
-const persona = ref<{ style: PersonaStyle; call: string; catchphrase: string } | null>(null)
+const persona = ref<{ style: PersonaStyle; call: string; catchphrase: string; profile?: string } | null>(null)
 const call = ref('')
 const catchphrase = ref('')
+const profile = ref('')
 const saved = ref('')
 const personaError = ref('')
 
@@ -25,12 +26,13 @@ onMounted(async () => {
     persona.value = r.data.persona
     call.value = r.data.persona.call
     catchphrase.value = r.data.persona.catchphrase
+    profile.value = r.data.persona.profile ?? ''
   } else if (!r.ok) {
     personaError.value = r.error ?? t('读不到她的设置')
   }
 })
 
-async function savePersona(patch: { personaStyle?: PersonaStyle; personaCall?: string; personaCatchphrase?: string }): Promise<void> {
+async function savePersona(patch: { personaStyle?: PersonaStyle; personaCall?: string; personaCatchphrase?: string; personaProfile?: string }): Promise<void> {
   personaError.value = ''
   const r = await api.aiSettingsPut(patch)
   if (!r.ok || !r.data?.persona) {
@@ -38,6 +40,7 @@ async function savePersona(patch: { personaStyle?: PersonaStyle; personaCall?: s
     return
   }
   persona.value = r.data.persona
+  if (patch.personaProfile !== undefined) profile.value = r.data.persona.profile ?? ''
   saved.value = t('存好了，从下一句话开始。')
   window.setTimeout(() => (saved.value = ''), 2500)
 }
@@ -102,6 +105,13 @@ async function savePersona(patch: { personaStyle?: PersonaStyle; personaCall?: s
           <span class="hint">{{ t('偶尔在句尾带一句，十句里最多一两句。') }}</span>
         </div>
       </div>
+      <div v-if="persona.profile !== undefined" class="row profile-row">
+        <span class="label">{{ t('人设补充') }}</span>
+        <div class="profile-edit">
+          <textarea v-model="profile" rows="3" maxlength="600" :placeholder="t('比如：喜欢猫；怕打雷；累了会说「充电中」。不填就是她本来的样子。')" @change="savePersona({ personaProfile: profile })"></textarea>
+          <span class="hint">{{ t('她的性格底子是安静、认真、有点笨拙、喜欢茶。这里写的喜好、习惯、说话方式会加在上面；安全和确认的规则不变。') }}</span>
+        </div>
+      </div>
       <p class="hint">{{ t('对话、日记、她给自己挑作品点子时都按这里来；编程任务里她还是认真干活的样子。') }}</p>
     </template>
   </div>
@@ -114,3 +124,20 @@ async function savePersona(patch: { personaStyle?: PersonaStyle; personaCall?: s
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 人设补充：整行宽的输入框，提示在下面 */
+.profile-row { align-items: flex-start; }
+.profile-edit { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+.profile-edit textarea {
+  width: 100%;
+  max-width: 520px;
+  padding: 6px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-s);
+  background: var(--ui-field);
+  color: var(--ui-text);
+  font: inherit;
+  resize: vertical;
+}
+</style>
