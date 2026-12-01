@@ -128,7 +128,9 @@ class ProjectMemory:
                 if previous is not None and identical.id != previous.id:
                     raise MemoryError_("另一条当前约定已经写了同样的内容。")
                 return identical, False
-            now = time.time()
+            # 新版本一定比它替换的那条晚：Windows 的时钟精度大约 15 毫秒，连着记两条可能拿到同一个时间，
+            # 那样按时间排的历史、「某个时刻有效的约定」就分不出先后（CI 上测试时好时坏就是这个）
+            now = max(time.time(), previous.t + 0.001) if previous is not None else time.time()
             note = Note(secrets.token_hex(4), one, now, "agent" if source == "agent" else "user",
                         session, message_seq, replaces)
             history = self._parse(entry, "history")
