@@ -772,7 +772,7 @@ onBeforeUnmount(() => {
 
     <div v-if="!projects.length && !status" class="empty">
       <p>{{ t('还没有登记项目。登记以后，项目里的每个文件都会变成一颗星球。') }}</p>
-      <button @click="source.openSettings()">{{ t('去「设置 → 代码库」添加项目') }}</button>
+      <button @click="source.openSettings()">{{ t('去「项目 → 列表」添加项目') }}</button>
     </div>
 
     <div v-if="replay" class="replay-bar">

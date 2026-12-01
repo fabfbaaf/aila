@@ -17,6 +17,7 @@ const URL_CORE = 'https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.
 const LICENSE = 'https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html'
 const PUBLICATION = 'https://www.live2d.com/en/sdk/license/'
 const SAMPLE_LICENSE = 'https://www.live2d.com/eula/live2d-free-material-license-agreement_en.html'
+const SAMPLE_TERMS = 'https://www.live2d.com/en/learn/sample/model-terms/'
 // Live2D/CubismWebSamples 里日和最后一次修改的提交（2021-12-09）
 const HIYORI_BASE = 'https://raw.githubusercontent.com/Live2D/CubismWebSamples/b032ce27e111a228138b9363be408ff24bc7eaa6/Samples/Resources/Hiyori/'
 const HIYORI = [
@@ -46,8 +47,9 @@ console.log(`Live2D 运行库（Cubism Core for Web）是 Live2D 公司的专有
   ${LICENSE}
 用在商业产品里（年收入超过一定规模）还要和 Live2D 签出版许可：
   ${PUBLICATION}
-默认形象「日和」是 Live2D 公司的免费素材（个人和小规模企业可以用，中大型企业只能内部试用）：
+默认形象「日和」是 Live2D 公司的免费素材（个人和小规模企业可以用，中大型企业只能内部试用；不许改动她的设计）：
   ${SAMPLE_LICENSE}
+  ${SAMPLE_TERMS}
 `)
 
 if (!process.argv.includes('--accept-license')) {
@@ -90,9 +92,12 @@ try {
 
 - Live2D Cubism Core（live2dcubismcore.min.js）：Live2D Inc. 的专有软件
   许可：${LICENSE}
-- 示例模型「桃濑日和」（hiyori/）：插画、模型 © Live2D Inc.，按 Live2D 免费素材许可使用
+- 示例模型「桃濑日和」（hiyori/）：Live2D 原创角色，插画、模型 © Live2D Inc.，按 Live2D 免费素材许可和示例数据使用条件使用，设计没有任何改动
   许可：${SAMPLE_LICENSE}
+  使用条件：https://www.live2d.com/en/learn/sample/model-terms/
   来源：https://github.com/Live2D/CubismWebSamples（提交 b032ce2）
+
+This content uses sample data owned and copyrighted by Live2D Inc. The sample data are utilized in accordance with terms and conditions set by Live2D Inc. This content itself is created at the author’s sole discretion.
 
 这些文件不属于艾拉的开源代码，不按艾拉的开源许可分发。
 `, 'utf8')

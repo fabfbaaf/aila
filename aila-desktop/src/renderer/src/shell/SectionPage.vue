@@ -59,8 +59,10 @@ defineProps<{ section: Component; title: string; hint: string }>()
   background: var(--bg);
 }
 
+/* 内容居中：宽屏时左右留白一样，不再挤在左边、右边空一大片 */
 .inner {
-  max-width: 860px;
-  padding: 24px 32px 40px;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 20px 24px 32px;
 }
 </style>

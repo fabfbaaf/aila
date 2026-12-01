@@ -1490,8 +1490,8 @@ onBeforeUnmount(() => {
         </div>
         <div v-else class="hello big">
           <div class="hello-mark" aria-hidden="true">&gt;_</div>
-          <p>{{ tr('给她一个编程或电脑任务：她会读文件、跑命令，改动前按你选的权限来。') }}</p>
-          <button class="new" @click="picking = true"><Icon name="plus" :size="15" :stroke="2" />{{ tr('新任务') }}</button>
+          <!-- 「新任务」只留左上角那一个（以前这里也有一个，和左上角、下面的引导清单重复） -->
+          <p>{{ tr('点左上角的「新任务」，给她一个编程或电脑任务：她会读文件、跑命令，改动前按你选的权限来。') }}</p>
         </div>
         <OnboardingChecklist :empty="!current" @go="emit('go', $event)" @new-task="picking = true" />
       </div>
