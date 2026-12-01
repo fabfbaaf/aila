@@ -62,7 +62,7 @@ def test_api_key_is_write_only(env: Path) -> None:
 
     body = client.get("/settings").text
     assert "sk-test-123" not in body  # 读的时候只告诉设没设
-    assert client.get("/settings").json()["llm"] == {"baseUrl": "https://api.deepseek.com", "model": "deepseek-reasoner", "apiKeySet": True, "coderModel": "", "coderFastModel": "", "coderPlanModel": "", "coderReviewModel": ""}
+    assert client.get("/settings").json()["llm"] == {"baseUrl": "https://api.deepseek.com", "model": "deepseek-reasoner", "apiKeySet": True, "vision": "auto", "coderModel": "", "coderFastModel": "", "coderPlanModel": "", "coderReviewModel": ""}
 
     text = env.read_text(encoding="utf-8")
     assert "LLM_API_KEY=sk-test-123" in text

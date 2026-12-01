@@ -75,7 +75,7 @@ import {
 import { basename, dirname, join } from 'path'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import WebSocket from 'ws'
-import { AI_SERVICE_URL, answerConfirm, cleanLive, streamChat, type ChatMessage, type LiveReply } from '../shared/chat'
+import { AI_SERVICE_URL, answerConfirm, cleanChatPictures, cleanLive, streamChat, type ChatMessage, type LiveReply } from '../shared/chat'
 import { cleanMemoryEdit, type AuthForm, type MemoryOp, type StoredMessage } from '../shared/cloud'
 import type { AiResult, AiSettingsUpdate, CharacterEvent, SettingsSection, VoicePrefs } from '../shared/settings'
 import type { PendingFix, WorkbenchFocus } from '../shared/workbench'
@@ -1114,8 +1114,12 @@ function registerIpc(): void {
     if (win && e.sender === win.webContents) desktop?.summon(false)
   })
 
-  ipcMain.on('chat:start', (_e, id: number, messages: ChatMessage[]) => void relayChat(id, messages))
-  ipcMain.on('chat:cancel', (_e, id: number) => chats.get(id)?.abort())
+  ipcMain.on('chat:start', (e, id: number, messages: ChatMessage[]) => {
+    if (e.sender === win?.webContents) void relayChat(id, messages)
+  })
+  ipcMain.on('chat:cancel', (e, id: number) => {
+    if (e.sender === win?.webContents) chats.get(id)?.abort()
+  })
   // 主窗口的对话记录页点「和她说话」：在桌面上打开对话框（只是打开，不代替用户说什么）
   ipcMain.on('chat:open-request', (e) => {
     if (mainWin && e.sender === mainWin.webContents) openChat()
@@ -1284,9 +1288,10 @@ function registerIpc(): void {
     return f
   })
   // 在地图里点「问她」、在主窗口的对话页打字：只认主窗口发来的，交给桌面上的她去说
-  ipcMain.on('chat:say', (e, text: unknown) => {
-    if (e.sender !== mainWin?.webContents || typeof text !== 'string' || !text.trim()) return
-    win?.webContents.send('chat:say', text.slice(0, 8000))
+  ipcMain.on('chat:say', (e, text: unknown, pictures: unknown) => {
+    if (e.sender !== mainWin?.webContents || typeof text !== 'string') return
+    const images = cleanChatPictures(pictures)
+    if (text.trim() || images.length) win?.webContents.send('chat:say', text.slice(0, 8000), images)
   })
   // 她正在说的回复：只认角色窗口发来的，检查过再转给主窗口；主窗口打开对话页时先取一次现在的状态
   let liveReply: LiveReply | null = null
@@ -1310,9 +1315,10 @@ function registerIpc(): void {
   ipcMain.on('chat:redo', (e) => {
     if (e.sender === mainWin?.webContents) win?.webContents.send('chat:redo')
   })
-  ipcMain.on('chat:edit', (e, text: unknown) => {
-    if (e.sender !== mainWin?.webContents || typeof text !== 'string' || !text.trim()) return
-    win?.webContents.send('chat:edit', text.slice(0, 8000))
+  ipcMain.on('chat:edit', (e, text: unknown, pictures: unknown) => {
+    if (e.sender !== mainWin?.webContents || typeof text !== 'string') return
+    const images = cleanChatPictures(pictures)
+    if (text.trim() || images.length) win?.webContents.send('chat:edit', text.slice(0, 8000), images)
   })
   // 编程 Agent：只认主窗口发来的（角色窗口不能替你开会话、点「可以」）
   const fromAgent = (e: { sender: Electron.WebContents }): boolean => !!mainWin && e.sender === mainWin.webContents

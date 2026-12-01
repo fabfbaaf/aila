@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ChatEvent, ConfirmAsk } from '../../../shared/chat'
+import type { ChatEvent, ChatMessage, ConfirmAsk } from '../../../shared/chat'
 import type { StoredMessage } from '../../../shared/cloud'
 import type { Behavior } from '../behavior/Behavior'
 import { Conversation, trimHistory, type Voice } from './Conversation'
@@ -27,9 +27,9 @@ class FakeTransport implements ChatTransport {
   voiceUrl = ''
   screenUrl = ''
   /** 每次发给 AI 服务的对话 */
-  sent: { role: string; content: string }[][] = []
+  sent: ChatMessage[][] = []
 
-  start(m: { role: string; content: string }[], onEvent: (ev: ChatEvent) => void): { cancel(): void } {
+  start(m: ChatMessage[], onEvent: (ev: ChatEvent) => void): { cancel(): void } {
     this.sent.push(m)
     this.push = onEvent
     return { cancel: () => this.cancelled++ }
@@ -85,6 +85,22 @@ function fakeVoice() {
   }
   return { voice, synthesized }
 }
+
+it('最近两张截图进传输，历史和同步记录只留 OCR', () => {
+  const { conv, transport, saved } = setup()
+  const picture = (n: number) => ({ url: `data:image/jpeg;base64,AA${n}=`, ocr: `按钮 ${n}` })
+  conv.send('看这两张', false, [picture(1), picture(2)])
+  conv.send('这张呢', false, [picture(3)])
+  expect(saved.map((m) => m.content)).toEqual(['看这两张\n[图片：按钮 1]\n[图片：按钮 2]', '这张呢\n[图片：按钮 3]'])
+  const first = transport.sent[0][0].content
+  expect(Array.isArray(first) && first.filter((p) => p.type === 'image_url')).toHaveLength(2)
+  const sent = transport.sent[1]
+  expect(sent[0].content).toContainEqual({ type: 'text', text: '[图片：按钮 1]' })
+  expect(sent.flatMap(({ content }) => Array.isArray(content) ? content.filter((p) => p.type === 'image_url') : [])).toHaveLength(2)
+  conv.restore(saved)
+  conv.send('接着说')
+  expect(transport.sent[2][0].content).toBe(saved[0].content)
+})
 
 describe('Conversation 的操作确认', () => {
   it('问完再显示按钮；回答「好」后接着说完', () => {

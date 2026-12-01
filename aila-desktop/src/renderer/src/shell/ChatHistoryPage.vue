@@ -11,12 +11,12 @@
  *   删掉记录里原来的那几句、拿同样的上文再问，见 chat/Conversation.ts 的 regenerate / editLast）；代码块一键复制
  * - 她每句回答下面能展开看做了哪几步（查了什么、读了哪些网页）；链接只交「第几句、第几步、第几个」，主进程查出地址再开
  * - 往对话里塞东西：拖文件进来（和拖到她身上一样检查：密钥文件、二进制不看，Excel / PPT 先转成文字，内容打码）、
- *   粘贴截图（本机认出里面的字，填进输入框你看过再发，图不发给大模型）、打「@」引用项目或任务（句末加一段引用，她自己去查）
+ *   粘贴截图（本机识字；能看图的模型在你点击发送后也会收到图）、打「@」引用项目或任务（句末加一段引用，她自己去查）
  * - 「开成任务」：输入框里这句话交给任务页，开新任务的弹窗里填好（@ 了项目就在那个项目里），你按回车才开
  */
 import { t, lang, dateText } from '../i18n'
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { LiveReply } from '../../../shared/chat'
+import { MAX_CHAT_IMAGES, type ChatPicture, type LiveReply } from '../../../shared/chat'
 import { shortLink, type ChatStep } from '../../../shared/steps'
 import type { StoredMessage } from '../../../shared/cloud'
 import { attachMessage, mentionNote, mentionQuery, ocrBlock, taskFromDraft, type DropInfo, type Mention } from '../../../shared/drop'
@@ -81,9 +81,9 @@ async function toBottom(): Promise<void> {
 }
 
 async function send(): Promise<void> {
-  if (!bridge || sending.value) return
+  if (!bridge || sending.value || pasting.value) return
   let text = draft.value.trim()
-  if (!text && !attachments.value.length) return
+  if (!text && !attachments.value.length && !pictures.value.length) return
   if (attachments.value.length) {
     sending.value = true
     const files: { name: string; content: string }[] = []
@@ -99,6 +99,8 @@ async function send(): Promise<void> {
     text = attachMessage(text, files)
   }
   text = mentionNote(text, mentions.value)
+  const images = pictures.value.map((image) => ({ ...image }))
+  pictures.value = []
   attachments.value = []
   mentions.value = []
   hint.value = ''
@@ -107,9 +109,9 @@ async function send(): Promise<void> {
   live.value = { phase: 'waiting', text: '', status: '', error: '', ask: null }
   if (editing.value) {
     editing.value = false
-    bridge.chatEdit(text) // 换掉你上一句和她后面的回答
+    bridge.chatEdit(text, images) // 换掉你上一句和她后面的回答
   } else {
-    bridge.sayToAila(text) // 她正在说的话会被打断，和在桌面上再说一句一样
+    bridge.sayToAila(text, images) // 她正在说的话会被打断，和在桌面上再说一句一样
   }
   void toBottom()
 }
@@ -169,6 +171,7 @@ async function startEdit(m: StoredMessage): Promise<void> {
 function cancelEdit(): void {
   editing.value = false
   draft.value = ''
+  pictures.value = []
 }
 
 /** 代码块里的「复制」（markdown.ts 放的固定按钮） */
@@ -210,6 +213,8 @@ function onKey(e: KeyboardEvent): void {
 // ---------- 往对话里塞东西：拖进来的文件、粘贴的截图、@ 引用 ----------
 
 const attachments = ref<DropInfo[]>([])
+const pictures = ref<ChatPicture[]>([])
+const pasting = ref(false)
 const sending = ref(false)
 /** 输入框上面的一行小字：哪个文件看不了、正在认截图…… */
 const hint = ref('')
@@ -249,24 +254,35 @@ function readDataUrl(file: File): Promise<string> {
   })
 }
 
-/** 粘贴截图：本机认出里面的字，填进输入框（光标处） */
+/** 粘贴截图：能看图时保留待发送的图片，否则把 OCR 填在光标处。 */
 async function onPaste(e: ClipboardEvent): Promise<void> {
   const item = [...(e.clipboardData?.items ?? [])].find((i) => i.kind === 'file' && i.type.startsWith('image/'))
   const file = item?.getAsFile()
   if (!bridge || !file) return
   e.preventDefault()
+  if (pasting.value || sending.value) return
+  if (pictures.value.length >= MAX_CHAT_IMAGES) {
+    hint.value = t('一条消息最多带两张截图')
+    return
+  }
+  pasting.value = true
   hint.value = t('正在认截图里的字……')
-  const r = await bridge.chatOcr(await readDataUrl(file))
-  if (!r.ok || !r.data) {
-    hint.value = r.error ?? t('没认出来')
-    return
+  try {
+    const r = await bridge.chatOcr(await readDataUrl(file))
+    if (!r.ok || !r.data) {
+      hint.value = r.error ?? t('没认出来')
+    } else if (r.data.image) {
+      pictures.value.push({ url: r.data.image, ocr: r.data.text })
+      hint.value = ''
+    } else if (r.data.text.trim()) {
+      hint.value = ''
+      insertAtCaret(ocrBlock(r.data.text))
+    } else hint.value = t('截图里没认出字来')
+  } catch {
+    hint.value = t('没认出来')
+  } finally {
+    pasting.value = false
   }
-  if (!r.data.text.trim()) {
-    hint.value = t('截图里没认出字来')
-    return
-  }
-  hint.value = ''
-  insertAtCaret(ocrBlock(r.data.text))
 }
 
 function insertAtCaret(text: string): void {
@@ -519,7 +535,7 @@ onBeforeUnmount(() => {
       {{ t('在改你上一句：发出去以后会换掉原来那句和她后面的回答') }}
       <button class="ghost" type="button" @click="cancelEdit">{{ t('不改了') }}</button>
     </div>
-    <div v-if="attachments.length || hint || menu.length" class="extras">
+    <div v-if="attachments.length || pictures.length || hint || menu.length" class="extras">
       <ul v-if="menu.length" class="mention-menu" role="listbox" :aria-label="t('引用项目或任务')">
         <li
           v-for="(c, i) in menu"
@@ -532,13 +548,18 @@ onBeforeUnmount(() => {
           <span class="kind">{{ c.hint }}</span>{{ c.name }}
         </li>
       </ul>
-      <div v-if="attachments.length" class="chips">
+      <div v-if="attachments.length || pictures.length" class="chips">
         <span v-for="a in attachments" :key="a.path" class="chip" :title="a.path">
           {{ a.name }}
           <button type="button" :aria-label="t('不带这个文件')" @click="dropAttachment(a.path)">×</button>
         </span>
+        <span v-for="(picture, i) in pictures" :key="i" class="chip">
+          <img class="picture-preview" :src="picture.url" alt="" />
+          {{ t('截图 {n}', { n: i + 1 }) }}
+          <button type="button" :aria-label="t('移除截图 {n}', { n: i + 1 })" @click="pictures.splice(i, 1)">×</button>
+        </span>
       </div>
-      <div v-if="hint" class="hint">{{ hint }}</div>
+      <div v-if="hint" class="hint" role="status">{{ hint }}</div>
     </div>
     <footer v-if="bridge" class="composer">
       <textarea
@@ -564,13 +585,13 @@ onBeforeUnmount(() => {
       />
       <button v-if="replying" class="ghost" :title="t('让她别说了')" @click="bridge?.chatStop()">{{ t('停下') }}</button>
       <button
-        v-if="draft.trim() && !editing"
+        v-if="draft.trim() && !editing && !pictures.length && !pasting"
         type="button"
         class="ghost to-task"
         :title="t('把这句话交给任务页开一个任务（@ 了项目就在那个项目里做），你确认了再开')"
         @click="toTask"
       >{{ t('开成任务') }}</button>
-      <button class="primary" :disabled="(!draft.trim() && !attachments.length) || sending" @click="send">{{ t('发送') }}</button>
+      <button class="primary" :disabled="(!draft.trim() && !attachments.length && !pictures.length) || sending || pasting" @click="send">{{ t('发送') }}</button>
     </footer>
   </div>
 </template>
@@ -816,6 +837,13 @@ onBeforeUnmount(() => {
   border: 1px solid var(--ui-line);
   border-radius: 999px;
   font-size: 12.5px;
+}
+
+.picture-preview {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  border-radius: 4px;
 }
 
 .chip button {

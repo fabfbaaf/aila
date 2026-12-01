@@ -15,6 +15,7 @@ from ..deps import get_model, mcp_status, status
 from ..llm import ChatModel, classify_error
 from ..models_download import missing as missing_models
 from ..persona import PROFILE_MAX, STYLES, read_profile, save_profile
+from ..vision import VisionMode, model_can_see
 
 router = APIRouter(prefix="/settings")
 
@@ -37,6 +38,7 @@ def read() -> dict[str, Any]:
     s = deps.settings
     return {
         "llm": {"baseUrl": s.llm_base_url, "model": s.llm_model, "apiKeySet": bool(s.llm_api_key),
+                "vision": s.llm_vision,
                 "coderModel": s.coder_model, "coderFastModel": s.coder_fast_model,
                 "coderPlanModel": s.coder_plan_model, "coderReviewModel": s.coder_review_model},
         "search": {"provider": s.search_provider if s.search_provider in ("bocha", "tavily", "none") else "bocha",
@@ -74,6 +76,7 @@ class SettingsUpdate(BaseModel):
 
     llmBaseUrl: str | None = Field(default=None, max_length=300)
     llmModel: str | None = Field(default=None, min_length=1, max_length=100)
+    llmVision: VisionMode | None = None
     llmApiKey: str | None = Field(default=None, max_length=300)
     # 编程 Agent 用的模型；空字符串 = 和对话一样
     coderModel: str | None = Field(default=None, max_length=100)
@@ -150,7 +153,7 @@ class SettingsUpdate(BaseModel):
 
 
 ENV_NAMES = {
-    "llmBaseUrl": "LLM_BASE_URL", "llmModel": "LLM_MODEL", "llmApiKey": "LLM_API_KEY",
+    "llmBaseUrl": "LLM_BASE_URL", "llmModel": "LLM_MODEL", "llmApiKey": "LLM_API_KEY", "llmVision": "LLM_VISION",
     "coderModel": "AILA_CODER_MODEL", "coderFastModel": "AILA_CODER_FAST_MODEL",
     "coderPlanModel": "AILA_CODER_PLAN_MODEL", "coderReviewModel": "AILA_CODER_REVIEW_MODEL",
     "computerInventory": "AILA_COMPUTER_INVENTORY",
@@ -184,4 +187,10 @@ async def test_llm(model: ChatModel = Depends(get_model)) -> dict[str, Any]:
     except Exception as err:
         _, message = classify_error(err)
         return {"ok": False, "message": f"{message}（{type(err).__name__}）"}
-    return {"ok": True, "message": f"连上了，用时 {round((time.perf_counter() - t0) * 1000)} 毫秒"}
+    result = {"ok": True, "message": f"连上了，用时 {round((time.perf_counter() - t0) * 1000)} 毫秒"}
+    if hasattr(model, "ping_vision") and model_can_see(model.name, deps.settings.llm_vision):
+        try:
+            result["vision"] = await model.ping_vision()
+        except Exception:
+            result["vision"] = False
+    return result

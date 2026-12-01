@@ -60,6 +60,8 @@ class Settings:
     # 安装包里带的模型（语音合成 melo，在程序目录的 resources/models）；先找下载的（models_dir），再找这里
     bundled_models_dir: Path | None = None
     rerank_model_dir: str = ""
+    # 对话模型图片能力，默认按模型名识别。
+    llm_vision: str = "auto"
 
     @property
     def mock(self) -> bool:
@@ -73,6 +75,7 @@ def load_settings() -> Settings:
         llm_base_url=os.getenv("LLM_BASE_URL", "https://api.deepseek.com"),
         llm_api_key=os.getenv("LLM_API_KEY", "").strip(),
         llm_model=os.getenv("LLM_MODEL", "deepseek-flash"),
+        llm_vision=os.getenv("LLM_VISION", "auto").strip().lower(),
         search_provider=os.getenv("SEARCH_PROVIDER", "bocha").strip().lower(),
         search_api_key=os.getenv("SEARCH_API_KEY", "").strip(),
         host=os.getenv("AILA_HOST", "127.0.0.1"),
