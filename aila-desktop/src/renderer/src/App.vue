@@ -24,7 +24,7 @@ import { PlaceholderAvatar } from './avatar/PlaceholderAvatar'
 import type { Avatar } from './avatar/types'
 import { loadVrmAvatar } from './avatar/VrmAvatar'
 import { Live2DUnavailable, loadLive2DAvatar } from './avatar/Live2DAvatar'
-import type { LoadedModel } from '../../shared/model'
+import { BUNDLED_LIVE2D, builtinChoice, live2dReferences, type LoadedModel } from '../../shared/model'
 import { applyExtensionLines, lines, pick, setClose } from './persona/lines'
 import { bridge } from './platform/bridge'
 import { Speaker } from './voice/Speaker'
@@ -813,36 +813,68 @@ const subscriptions: (() => void)[] = []
 
 // ---------- 模型 ----------
 
-/** quiet：启动时加载上次的模型，不用说「换好了」。VRM 和 Live2D 都实现同一个 Avatar 接口 */
-async function useModel(model: LoadedModel, quiet = false): Promise<void> {
+/** quiet：启动时加载上次的模型，不用说「换好了」；silentFail：默认形象没装时悄悄换成艾拉，不说加载失败。
+ * VRM 和 Live2D 都实现同一个 Avatar 接口。成功返回 true */
+async function useModel(model: LoadedModel, quiet = false, silentFail = false): Promise<boolean> {
   try {
     const avatar: Avatar = model.kind === 'live2d' ? await loadLive2DAvatar(model.model) : await loadVrmAvatar(model.data)
     stage?.setAvatar(avatar)
     // 挥手、伸懒腰、开心：Live2D 模型播自己做好的动作（VRM 不用）
     behavior.onGesture = (name) => avatar.gesture?.(name)
     usingPlaceholder = false
-    if (quiet) return
+    if (quiet) return true
     behavior.react('happy')
     behavior.say(lines.modelLoaded)
+    return true
   } catch (err) {
     console.error(`加载 ${model.kind === 'live2d' ? 'Live2D' : 'VRM'} 模型失败`, err)
+    if (silentFail) return false
     behavior.react('sad')
     // Live2D 运行库没装：直接说怎么装
     behavior.say(err instanceof Live2DUnavailable ? `……${err.message}。` : lines.modelFailed)
+    return false
   }
 }
 
-/** 自带的原创形象（public/avatar/aila.vrm）。用 XHR 读：打包后页面是 file:// 地址，fetch 读不了本地文件 */
-async function loadBuiltin(announce = false): Promise<void> {
-  const data = await new Promise<ArrayBuffer | null>((resolve) => {
+/** 读程序自带的文件（public/ 下面）。用 XHR 读：打包后页面是 file:// 地址，fetch 读不了本地文件；没有返回 null */
+function readBundled(path: string): Promise<ArrayBuffer | null> {
+  return new Promise((resolve) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('GET', new URL('./avatar/aila.vrm', location.href).href)
+    xhr.open('GET', new URL(path, location.href).href)
     xhr.responseType = 'arraybuffer'
     xhr.onload = () => resolve(xhr.status === 200 || (xhr.status === 0 && xhr.response) ? (xhr.response as ArrayBuffer) : null)
     xhr.onerror = () => resolve(null)
     xhr.send()
   })
+}
+
+/** 艾拉自己的原创形象（public/avatar/aila.vrm，scripts/avatar 生成的） */
+async function loadBuiltin(announce = false): Promise<void> {
+  const data = await readBundled('./avatar/aila.vrm')
   if (data) await useModel({ kind: 'vrm', data }, !announce)
+}
+
+/** 默认形象：打包进来的日和（public/live2d/hiyori/，npm run setup:live2d 放的）；没装或者读不出来就用艾拉 */
+async function loadDefault(announce = false): Promise<void> {
+  const { folder, entry } = BUNDLED_LIVE2D
+  const base = `./live2d/${folder}/`
+  const entryData = await readBundled(base + entry)
+  let refs: string[] = []
+  try {
+    refs = entryData ? live2dReferences(JSON.parse(new TextDecoder().decode(entryData))) : []
+  } catch {
+    refs = []
+  }
+  if (entryData && refs.length) {
+    const files = [{ path: `${folder}/${entry}`, data: entryData }]
+    for (const ref of refs) {
+      const data = await readBundled(base + ref)
+      if (!data) break
+      files.push({ path: `${folder}/${ref}`, data })
+    }
+    if (files.length === refs.length + 1 && (await useModel({ kind: 'live2d', model: { entry: `${folder}/${entry}`, files } }, !announce, true))) return
+  }
+  await loadBuiltin(announce)
 }
 
 async function onFile(e: Event): Promise<void> {
@@ -1006,7 +1038,7 @@ onMounted(async () => {
       bridge.onModelLoaded((data) => void useModel(data)),
       bridge.onAgentWaiting((n) => (waitingTasks.value = Number.isInteger(n) && n > 0 ? n : 0)),
       bridge.onPhoneRemote((text) => (phoneRemote.value = typeof text === 'string' ? text.slice(0, 80) : '')),
-      bridge.onModelBuiltin(() => void loadBuiltin(true)),
+      bridge.onModelBuiltin((which) => void (which === 'aila' ? loadBuiltin(true) : loadDefault(true))),
       bridge.onChatOpen(() => void openChat()),
       bridge.onVoiceMenu(onVoiceMenu),
       // 星图里点了「问她」「让她修」、主窗口对话页打的字：当成用户说的一句话
@@ -1100,10 +1132,11 @@ onMounted(async () => {
   screenWatch.init()
   await connectHistory()
 
-  // 用户自己选过模型就用那个；没选过就用自带的原创形象（public/avatar/aila.vrm，scripts/avatar 生成的）
+  // 用户自己选过模型就用那个；选了艾拉就用她的原创 VRM；没选过就是默认的日和（没装就是艾拉）
   const last = await bridge?.getLastModel()
   if (last) await useModel(last, true)
-  else await loadBuiltin()
+  else if (builtinChoice(await bridge?.modelPath?.()) === 'aila') await loadBuiltin()
+  else await loadDefault()
 
   // 报到：要出场的话等落地再打招呼（Behavior.entrance），不出场就像以前一样直接打招呼
   const entering = (await bridge?.characterReady?.().catch(() => false)) ?? false

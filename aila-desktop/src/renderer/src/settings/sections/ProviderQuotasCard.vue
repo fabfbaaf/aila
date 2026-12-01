@@ -16,6 +16,13 @@ const providers = ref<ProviderQuota[]>([
 ].map(([id, name]) => ({ id, name, status: 'waiting', windows: [], linked: false })))
 const selected = ref('')
 const active = computed(() => providers.value.find((p) => p.id === selected.value))
+/** 任务页、对话页顶上那一行（compact）只列读到了用量的平台；没检测到、等数据的去设置 → 编程里看 */
+const shown = computed(() => (props.compact ? providers.value.filter((p) => p.windows.length) : providers.value))
+/** 快用完了（剩 15% 以内）：那一格变成提醒的颜色 */
+function low(w: QuotaWindow): boolean {
+  if (w.total !== null && w.total > 0) return w.remaining / w.total <= 0.15
+  return w.unit === '%' && w.remaining <= 15
+}
 const busy = ref(false)
 const error = ref('')
 const now = ref(Date.now() / 1000)
@@ -210,7 +217,7 @@ onBeforeUnmount(stop)
 </script>
 
 <template>
-  <section :class="compact ? 'quota-card compact' : 'card quota-card'" :aria-label="t('平台用量与积分')" @keydown.esc="closeOnEscape">
+  <section v-if="!compact || shown.length" :class="compact ? 'quota-card compact' : 'card quota-card'" :aria-label="t('平台用量与积分')" @keydown.esc="closeOnEscape">
     <header v-if="!compact" class="quota-head">
       <h3>{{ t('平台用量与积分') }}</h3>
       <div class="quota-actions">
@@ -225,8 +232,9 @@ onBeforeUnmount(stop)
     </header>
 
     <div class="quota-grid">
-      <button v-for="p in providers" :id="tabId(p.id)" :key="p.id" class="quota-tile" type="button"
-        :title="compact ? p.name : undefined" :aria-expanded="selected === p.id"
+      <button v-for="p in shown" :id="tabId(p.id)" :key="p.id" class="quota-tile" type="button"
+        :class="{ low: p.windows.length > 0 && low(visibleWindows(p)[0] ?? p.windows[0]) }"
+        :title="compact ? [p.name, ...visibleWindows(p).map(resetStatus)].join(' · ') : undefined" :aria-expanded="selected === p.id"
         :aria-controls="selected === p.id ? detailsId : undefined" @click="open(p.id)">
         <span class="quota-brand"><strong>{{ p.name }}</strong><span aria-hidden="true">{{ selected === p.id ? '▴' : '▾' }}</span></span>
         <template v-if="p.windows.length">
@@ -380,55 +388,64 @@ onBeforeUnmount(stop)
 .quota-form input { min-width: 0; width: 100%; box-sizing: border-box; }
 .quota-form .quota-actions { grid-column: 1 / -1; justify-content: flex-start; }
 .small-btn { padding: 2px 8px; }
+/* 任务页、对话页顶上的那一行：小标签靠右排，点开的详情浮在下面，不把页面往下推 */
 .compact {
+  position: relative;
   flex: none;
-  padding: 4px 10px;
+  padding: 3px 14px;
   border-bottom: 1px solid var(--ui-line);
   background: var(--ui-panel);
   color: var(--ui-text);
 }
 .compact .quota-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
-  gap: 4px;
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 6px;
   margin: 0;
-  padding: 2px;
-  max-height: 100px;
-  overflow: auto;
-  scrollbar-width: thin;
+  padding: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 .compact .quota-tile {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-content: center;
-  min-height: 44px;
-  gap: 1px 5px;
-  padding: 4px 7px;
-  font: 12px/1.25 var(--ui-font);
+  display: inline-flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  flex: none;
+  min-height: 0;
+  padding: 1px 9px;
+  border-radius: 999px;
+  font: 11.5px/1.5 var(--ui-font);
 }
-.compact .quota-brand { grid-area: 1 / 1; justify-content: flex-start; gap: 1px; min-width: 0; }
-.compact .quota-brand strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.compact .quota-brand > span { font-size: 8px; }
+.compact .quota-brand { gap: 0; }
+.compact .quota-brand strong { font-weight: 500; color: var(--ui-text-2); white-space: nowrap; }
+.compact .quota-brand > span { display: none; }
 .compact .quota-tile-window { display: contents; }
-.compact .quota-tile-window b {
-  grid-area: 1 / 2;
-  max-width: 5em;
-  text-align: right;
-}
-.compact .quota-tile .hint, .compact .quota-read-note {
-  grid-column: 1 / -1;
-  font-size: 11px;
-}
+.compact .quota-tile-window b { font-weight: 600; }
+.compact .quota-tile .hint, .compact .quota-read-note { display: none; }
+.compact .quota-tile.low { border-color: var(--ui-warn-line); background: var(--ui-warn-soft); }
+.compact .quota-tile.low b { color: var(--ui-warn); }
 .compact .quota-tile[aria-expanded="true"] {
   background: var(--ui-accent-soft);
   border-color: var(--ui-accent-line);
 }
-.compact .quota-tile:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+.compact .quota-tile:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 .compact .hint { color: var(--ui-text-2); }
 .compact .quota-details {
-  margin-top: 4px;
-  padding: 5px 8px;
-  max-height: min(30vh, 220px);
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 14px;
+  z-index: 30;
+  width: min(340px, calc(100vw - 120px));
+  margin: 0;
+  padding: 8px 10px;
+  max-height: min(40vh, 280px);
   overflow: auto;
+  border: 1px solid var(--ui-line-strong, var(--ui-line));
+  border-radius: var(--ui-r);
+  background: var(--ui-raised);
+  box-shadow: var(--ui-shadow);
   scrollbar-width: thin;
 }
 .compact .quota-details h4 { margin: 0; font-size: 13px; }

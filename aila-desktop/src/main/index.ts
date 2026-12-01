@@ -98,7 +98,7 @@ import { validMcpName } from '../shared/mcp'
 import { cleanSources, cleanUpdate, findAvatar, validExtensionId, validMotionName, validPageName, validStageToken } from '../shared/extensions'
 import { droppedPathOk, openExtensionPage } from './extensions'
 import { loadModelFile } from './modelFiles'
-import { modelKind, type LoadedModel } from '../shared/model'
+import { BUILTIN_AILA, modelKind, type BuiltinChoice, type LoadedModel } from '../shared/model'
 import { isLangPref, resolveLang, type LangPref } from '../shared/i18n'
 import { mainLang, setMainLang, tm } from './lang'
 import { RELEASES_API, dueForCheck, isReleaseUrl, parseRelease, type UpdateInfo } from '../shared/update'
@@ -1704,12 +1704,13 @@ function registerIpc(): void {
   )
   ipcMain.handle('model:path', () => loadSettings().modelPath ?? null)
   ipcMain.on('model:choose', (e) => void chooseModel(BrowserWindow.fromWebContents(e.sender)))
-  // 换回她自己的原创形象：忘掉选过的模型文件，角色窗口加载自带的那个
-  ipcMain.on('model:builtin', () => {
+  // 换成自带的形象：default = 默认的日和（没装就是艾拉），aila = 艾拉的原创 VRM（shared/model.ts）
+  ipcMain.on('model:builtin', (_e, which: unknown) => {
+    const choice: BuiltinChoice = which === 'aila' ? 'aila' : 'default'
     const { modelPath: _, ...rest } = loadSettings()
-    saveSettings(rest)
-    win?.webContents.send('model:builtin')
-    broadcast('model:path', null)
+    saveSettings(choice === 'aila' ? { ...rest, modelPath: BUILTIN_AILA } : rest)
+    win?.webContents.send('model:builtin', choice)
+    broadcast('model:path', choice === 'aila' ? BUILTIN_AILA : null)
   })
   ipcMain.on('win:reset-position', resetPosition)
   // 让她走到某处：只认角色窗口（对话就在她那里），目标只认名单里的

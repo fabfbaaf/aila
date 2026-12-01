@@ -105,10 +105,13 @@ const view = computed(() => VIEWS[props.section] ?? ModelSection)
   flex: 1;
   min-width: 0;
   overflow-y: auto;
-  padding: 24px 28px 40px;
+  padding: 20px 24px 32px;
 }
 
+/* 内容居中：宽屏时左右留白一样，不再挤在左边、右边空一大片 */
 .content > * {
-  max-width: 860px;
+  max-width: 880px;
+  margin-left: auto;
+  margin-right: auto;
 }
 </style>

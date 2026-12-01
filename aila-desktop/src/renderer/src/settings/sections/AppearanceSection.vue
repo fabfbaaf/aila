@@ -5,9 +5,12 @@ import { PERSONA_STYLES as PERSONA_STYLES_RAW, type PersonaStyle } from '../../.
 const PERSONA_STYLES = localized(PERSONA_STYLES_RAW)
 import { bridge } from '../../platform/bridge'
 import { store } from '../store'
+import { builtinChoice } from '../../../../shared/model'
 
 const api = bridge!
-const fileName = computed(() => store.modelPath?.split(/[\\/]/).pop() ?? '')
+/** 现在是哪个：默认的日和、艾拉的原创形象，还是自己选的模型（null） */
+const builtin = computed(() => builtinChoice(store.modelPath))
+const fileName = computed(() => (builtin.value ? '' : store.modelPath?.split(/[\\/]/).pop() ?? ''))
 
 // 性格：存在 AI 服务的设置里（她说话用的提示词在那边），改了从下一句话起生效
 const persona = ref<{ style: PersonaStyle; call: string; catchphrase: string } | null>(null)
@@ -43,26 +46,29 @@ async function savePersona(patch: { personaStyle?: PersonaStyle; personaCall?: s
 <template>
   <h2>{{ t('形象') }}</h2>
   <p class="lead">
-    {{ t('她在桌面上的样子和性格。默认是她自己的原创形象；也可以换成别的 VRM 格式的 3D 模型（VRoid Studio 可以免费捏一个导出），或者 Live2D 模型（选模型文件夹里的') }} <code>.model3.json</code>{{ t('）。不想让她一直在桌面上，去「桌面」关掉「桌面上显示她」。') }}
+    {{ t('她在桌面上的样子和性格。默认是 Live2D 的日和；也可以用艾拉自己的原创 3D 形象，或者换成别的 VRM 模型（VRoid Studio 可以免费捏一个导出）、Live2D 模型（选模型文件夹里的') }} <code>.model3.json</code>{{ t('）。不想让她一直在桌面上，去「桌面」关掉「桌面上显示她」。') }}
   </p>
 
   <div class="card">
     <div class="row">
       <span class="label">{{ t('现在的模型') }}</span>
       <div>
-        <span v-if="store.modelPath">{{ fileName }}</span>
-        <span v-else>{{ t('艾拉自己的形象（原创，随程序自带）') }}</span>
-        <span v-if="store.modelPath" class="hint">{{ store.modelPath }}</span>
+        <span v-if="builtin === 'default'">{{ t('日和（Live2D 示例模型，默认）') }}</span>
+        <span v-else-if="builtin === 'aila'">{{ t('艾拉自己的形象（原创 3D，随程序自带）') }}</span>
+        <span v-else>{{ fileName }}</span>
+        <span v-if="!builtin" class="hint">{{ store.modelPath }}</span>
       </div>
     </div>
     <div class="actions">
       <button class="btn primary" @click="api.modelChoose()">{{ t('选择模型（VRM 或 Live2D）…') }}</button>
-      <button v-if="store.modelPath" class="btn" @click="api.modelBuiltin()">{{ t('换回艾拉自己的形象') }}</button>
+      <button v-if="builtin !== 'default'" class="btn" @click="api.modelBuiltin('default')">{{ t('用日和（默认）') }}</button>
+      <button v-if="builtin !== 'aila'" class="btn" @click="api.modelBuiltin('aila')">{{ t('用艾拉自己的形象') }}</button>
       <span class="hint">{{ t('下次启动会自动加载上次选的模型。') }}</span>
     </div>
     <p class="hint">
-      {{ t('Live2D 要先装 Live2D 的运行库：在') }} <code>aila-desktop</code> {{ t('里运行') }} <code>npm run setup:live2d</code>{{ t('（它是 Live2D 公司的专有软件，会先给你看许可协议）。Live2D 模型只认 Cubism 3 以后的格式（.model3.json）；手没有统一的参数，挥手、伸懒腰在 Live2D 上只有头和表情的动作。') }}
+      {{ t('日和和 Live2D 运行库是 Live2D 公司的（插画、模型 © Live2D Inc.，按它们的许可随安装包分发，见安装目录里的 live2d/NOTICE.txt）。从源码跑时要先在') }} <code>aila-desktop</code> {{ t('里运行') }} <code>npm run setup:live2d</code>{{ t('，没装就用艾拉的形象。Live2D 模型只认 Cubism 3 以后的格式（.model3.json）；挥手、伸懒腰在 Live2D 上只有头和表情的动作。') }}
     </p>
+    <p class="hint notice">This content uses sample data owned and copyrighted by Live2D Inc. The sample data are utilized in accordance with terms and conditions set by Live2D Inc. This content itself is created at the author’s sole discretion.</p>
   </div>
 
   <div class="card">

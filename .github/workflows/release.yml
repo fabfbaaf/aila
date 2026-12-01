@@ -3,7 +3,8 @@
 #
 # - 标签要和 aila-desktop/package.json 的 version 一样，不一样就停下（免得装好以后版本号对不上，一直提示有新版）
 # - 带语音合成模型 MeloTTS（MIT，打包前下载）；识别、唤醒词装好以后在 设置 → 语音 里下
-# - 不带 Live2D 运行库：它的许可要每个人自己同意，装好以后在 设置 → 形象 里按说明装（npm run setup:live2d）
+# - 带 Live2D 运行库（Cubism Core）和默认形象「日和」（Live2D 免费素材）：发布者已经读过并同意它们的许可（--accept-license），
+#   文件不进仓库，打包前从 Live2D 官网和官方仓库下载，日和每个文件校验 sha256；许可说明 live2d/NOTICE.txt 随包分发
 # - 没有代码签名证书：Windows 会弹「已保护你的电脑」，点「更多信息 → 仍要运行」
 name: 发布
 
@@ -53,10 +54,11 @@ jobs:
           cache-dependency-path: |
             aila-desktop/package-lock.json
             aila-desktop/packaging/agent-runtime/package-lock.json
-      - name: 打安装包
+      - name: 打安装包（先装 Live2D 运行库和日和）
         working-directory: aila-desktop
         run: |
           npm ci
+          npm run setup:live2d -- --accept-license
           npm run dist
 
       - name: 传到 GitHub Releases
