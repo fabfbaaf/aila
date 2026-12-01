@@ -20,9 +20,9 @@ import pytest
 from app.agent import run_agent
 from app.browser import BrowserError, BrowserSession, click_needs_confirm
 from app.confirm import Confirmations
-from app.llm import ToolCall
+from app.llm import MockModel, ToolCall
 from app.tools import SkillRegistry
-from app.tools.browser import browse_skill
+from app.tools.browser import browse_skill, browser_skill
 
 from .test_agent import ScriptedModel
 
@@ -73,7 +73,7 @@ class Site:
                     self.reply("<title>第二页</title><p>到了第二页</p>")
                 elif path.path == "/search":
                     q = parse_qs(path.query).get("q", [""])[0]
-                    self.reply(f"<title>搜索结果</title><p>搜的是：{q}</p>")
+                    self.reply(f'<title>搜索结果</title><p>搜的是：{q}</p><a href="/page2" target="_blank">历史视频</a>')
                 else:
                     self.reply("<title>其他</title>")
 
@@ -172,6 +172,32 @@ async def test_free_actions_only_navigate(browser: BrowserSession, site: Site) -
     text = await browser.select(ref_of(browser, "城市"), "上海")
     assert "现在是：上海" in text or "「上海」" in text
     assert site.posts() == []
+
+
+@pytest.mark.anyio
+async def test_open_then_search_and_click_stays_in_one_tab(browser: BrowserSession, site: Site) -> None:
+    await opened(browser, site.url + "/page2")
+    page = browser._page
+    external: list[str] = []
+    box = SkillRegistry([browse_skill(browser), browser_skill(lambda url: external.append(url) is None)]).toolbox()
+    first = [event async for event in run_agent(
+        MockModel(delay=0), [{"role": "user", "content": f"帮我打开 {site.url}/"}], box, Confirmations(),
+    )]
+    assert not any(event["type"] == "confirm" for event in first)
+    assert browser.page_info == ("测试首页", site.url + "/")
+
+    await box.run(ToolCall("read", "browser_read", "{}"))
+    search = ToolCall("search", "browser_type", json.dumps({
+        "ref": ref_of(browser, "站内搜索"), "text": "历史知识", "submit": True,
+    }))
+    assert box.confirmation(search) is None
+    assert "搜的是：历史知识" in await box.run(search)
+    click = ToolCall("click", "browser_click", json.dumps({"ref": ref_of(browser, "历史视频")}))
+    assert box.confirmation(click) is None
+    assert "网页标题：第二页" in await box.run(click)
+    assert browser._context.pages == [page]
+    assert browser._page is page
+    assert external == []
 
 
 @pytest.mark.anyio

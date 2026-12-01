@@ -159,9 +159,14 @@ async def chat(
         raise HTTPException(status_code=422, detail="最后一条必须是用户消息")
     deps.get_phone().remember_skills(req.skills)  # 手机上聊天也按桌面端的技能包开关来（见 app/phone）
     s = deps.settings
+    # 只把浏览器状态放进这一轮的背景，固定的系统提示词继续命中前缀缓存。
+    toolbox = await asyncio.to_thread(registry.toolbox, req.skills)
+    context = await memory_context(req, embedder, store)
+    if "browser_read" in toolbox.names and deps.get_browser().is_open:
+        context += "\n内置浏览器已打开。继续在网页上操作时先用 browser_read 读取当前标签页。"
     # 扩展包带的动作：系统提示词里列出来（装卸扩展时才变，平时前缀不变），标签解析也认
     motions = deps.get_extensions().motions()
-    messages = build_messages(req.messages, s.max_history, await memory_context(req, embedder, store),
+    messages = build_messages(req.messages, s.max_history, context,
                               system_prompt(s.persona_style, s.persona_call, s.persona_catchphrase, s.language) + motions_prompt(motions))
     # 滑出对话窗口的那段：后台写成摘要存进记忆库（以后每次带上最新的一份）
     start = window_start(len(req.messages), s.max_history)
@@ -170,9 +175,6 @@ async def chat(
             deps.digester.schedule(model, store, [Line(m.role, m.content) for m in req.messages[:start]])
         except Exception as err:
             log.warning("安排对话摘要失败：%s", err)
-    # 这次能用哪些工具：用户开着的技能包里的（资料库空着时不给）
-    toolbox = await asyncio.to_thread(registry.toolbox, req.skills)
-
     # 对话的大脑：设置里选了本机的 Codex / Claude Code 就交给它想（app/brain.py），流程、工具、确认都不变
     brain = deps.get_chat_brain() or model
 
