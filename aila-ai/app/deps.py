@@ -60,6 +60,7 @@ from .tools.guide import guide_skill
 from .tools.schedule import schedule_skill
 from .tools.web import web_skill
 from .tools.x_browser import x_browser_skill
+from .tools.chat_search import chat_search_skill
 
 log = logging.getLogger("aila")
 
@@ -289,6 +290,12 @@ def get_memory_store() -> MemoryStore:
     return MemoryStore(settings.data_dir / "memory.sqlite3", lambda: get_embedder())
 
 
+@lru_cache
+def get_chat_index() -> MemoryStore:
+    """聊天原话是可重建的索引，单放一个库，损坏时仍然可以聊天和用记忆。"""
+    return MemoryStore(settings.data_dir / "chat-index.sqlite3", lambda: get_embedder())
+
+
 # 滑出对话窗口的那段：后台写摘要（同一时间只做一份）
 digester = Digester()
 
@@ -367,7 +374,7 @@ def get_registry() -> SkillRegistry:
         web_skill(http_client, search), knowledge_skill(get_knowledge()), code_skill(get_code_projects()),
         browser_skill(), browse_skill(get_browser()), coding_skill(lambda: get_runtime()), reminder_skill(),
         computer_skill(), computer_task_skill(lambda: get_runtime()), x_browser_skill(get_browser()),
-        guide_skill(lambda: get_runtime()),
+        guide_skill(lambda: get_runtime()), chat_search_skill(get_chat_index),
         tasks_skill(lambda: get_runtime(), _phone_can_answer, desktop_jpeg),
         android_skill(lambda: get_android_session(), android_ready),
         schedule_skill(lambda: get_schedules(), lambda: get_runtime().find_project("")),

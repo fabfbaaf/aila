@@ -11,6 +11,7 @@ export interface ChatStep {
   /** 做了什么（「搜索「运费」」「读「https://…」」） */
   label: string
   links: string[]
+  chatRefs?: string[]
 }
 
 export const MAX_STEPS = 12
@@ -38,7 +39,9 @@ export function cleanSteps(raw: unknown): ChatStep[] {
     const label = (s as { label?: unknown }).label
     if (typeof label !== 'string' || !label.trim()) continue
     const links = Array.isArray((s as { links?: unknown }).links) ? (s as { links: unknown[] }).links.filter(isPublicLink).slice(0, MAX_LINKS) : []
-    out.push({ label: label.slice(0, 120), links })
+    const refs = (s as { chatRefs?: unknown }).chatRefs
+    const chatRefs = Array.isArray(refs) ? [...new Set(refs.filter((id): id is string => typeof id === 'string' && /^[\w-]{1,64}$/.test(id)))].slice(0, 5) : []
+    out.push({ label: label.slice(0, 120), links, ...(chatRefs.length ? { chatRefs } : {}) })
     if (out.length >= MAX_STEPS) break
   }
   return out

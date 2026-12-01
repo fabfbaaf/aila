@@ -24,6 +24,7 @@ from ..memory.extract import extract_turn
 from ..discoveries import Discoveries, mock_topics
 from .discoveries import get_discoveries
 from ..memory.episodes import Line, chat_context
+from ..memory.chats import ChatIndexIn
 from ..memory.store import EPISODE, MemoryStore
 from ..persona import bond_note, read_profile, system_prompt
 from ..brain import SERVER_NAME as BRAIN_SERVER, BrainError
@@ -315,6 +316,17 @@ async def memory_extract(
 
 class FactsIn(BaseModel):
     memories: list[MemoryIn] = Field(default_factory=list, max_length=2000)
+
+
+@router.put("/memory/chat-index")
+async def chat_index(req: ChatIndexIn) -> dict[str, int]:
+    """桌面端按增量推送，索引只留在本机。"""
+    try:
+        changed = await asyncio.to_thread(lambda: req.sync(deps.get_chat_index()))
+    except Exception as err:
+        log.warning("聊天索引写不进去：%s", type(err).__name__)
+        raise HTTPException(status_code=503, detail="聊天索引暂时用不了。") from err
+    return {"changed": changed}
 
 
 @router.put("/memory/facts")

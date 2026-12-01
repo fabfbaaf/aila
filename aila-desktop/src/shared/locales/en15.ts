@@ -1,5 +1,6 @@
 // 任务队列、原生会话和多仓库工作区。
 export const EN15: Record<string, string> = {
+  '查看原话 {n}': 'View original message {n}',
   "最近一轮联调命令": "Latest integration commands",
   "命令超时": "Command timed out",
   "退出码 {code}": "Exit code {code}",

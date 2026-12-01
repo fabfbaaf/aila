@@ -71,6 +71,12 @@ export class Account {
   private engine: SyncEngine | null = null
   private stateFile: string
 
+  /** 15 会提供当前进程的隐私标记。索引检查和保存消息在同一进程，不等标记写盘。 */
+  isHistoryPrivate(id: string): boolean {
+    const check = 'offRecord' in this.deps ? this.deps.offRecord : undefined
+    return typeof check === 'function' && check(id) === true
+  }
+
   constructor(private deps: AccountDeps) {
     this.stateFile = join(deps.dataDir, 'cloud.json')
     this.history = new HistoryStore(join(deps.dataDir, 'history.json'))

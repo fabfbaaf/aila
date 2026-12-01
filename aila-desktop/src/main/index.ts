@@ -119,6 +119,7 @@ import type { TaskWorkRequest } from '../shared/taskWork'
 import { registerUnderstandIpc } from './understandIpc'
 import type { VoiceMenuAction, VoiceMenuState } from '../shared/voice'
 import { Account, type SecretBox } from './cloud/account'
+import { ChatIndexSync, indexableMessages, localChatIndexUrl } from './chatIndex'
 import { forAi, type MemoryForAi } from './cloud/keeper'
 import type { StoredMemory } from '../shared/cloud'
 import type { SocketLike } from './cloud/sync'
@@ -162,6 +163,7 @@ const serviceKeeper = createServiceKeeper({
     // AI 服务刚起来：把记忆推过去一次（它重启、换了数据目录也能对上）
     if (up && servicePhase !== 'ready' && servicePhase !== 'external') {
       if (account) void recoverThenPushFacts(account)
+      if (account) chatIndex.refresh(true)
       void pushLanguage()
     }
     servicePhase = state.phase
@@ -174,6 +176,19 @@ const serviceKeeper = createServiceKeeper({
  * 一个接一个地推，后改的不会被先改的盖掉
  */
 let factsPush: Promise<unknown> = Promise.resolve()
+
+const chatIndex = new ChatIndexSync(
+  () => indexableMessages(account?.history.visible() ?? [], (id) => account?.isHistoryPrivate(id) ?? false),
+  async (batch) => {
+    const url = localChatIndexUrl(AI_URL)
+    if (!url) return
+    const res = await fetch(url, {
+      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(batch),
+      signal: AbortSignal.timeout(30_000), redirect: 'error'
+    })
+    if (!res.ok) throw new Error(`聊天索引返回 ${res.status}`)
+  }
+)
 
 /**
  * AI 服务刚起来：先看它的记忆库里有没有本地丢了的记忆（以前存不进文件，重启就空了），取回来，再推过去。
@@ -987,6 +1002,7 @@ function createAccount(): Account {
     onRemote: (changes) => {
       win?.webContents.send('history:remote', changes)
       mainWin?.webContents.send('history:changed')
+      chatIndex.refresh(changes.removed.includes('*'))
     },
     onMemories: (list) => {
       broadcast('memory:changed', list)
@@ -1155,11 +1171,13 @@ function registerIpc(): void {
     if (!win || e.sender !== win.webContents || typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) return
     account?.removeMessage(id)
     mainWin?.webContents.send('history:changed')
+    chatIndex.refresh()
   })
   ipcMain.on('history:append', (_e, m: unknown) => {
     if (isStoredMessage(m)) {
       account?.append({ id: m.id, role: m.role, content: m.content, createdAt: m.createdAt })
       mainWin?.webContents.send('history:changed')
+      if (account) chatIndex.refresh()
     }
   })
   ipcMain.on('settings:put', (_e, key: string, value: unknown) => account?.putSetting(key, value))

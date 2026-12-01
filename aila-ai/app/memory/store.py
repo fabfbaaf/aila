@@ -1,11 +1,12 @@
 """记忆库：她记得的事都放进本机的一个 SQLite，对话和编程任务从同一个地方回想。
 
-放三类：
+放四类：
 - fact（关于你的事）：桌面端的长期记忆。桌面端仍然是正本（还要经云端在设备之间同步），
   这里是它的一份副本，多存了向量：以前每次对话都要把全部记忆重新算一遍向量，现在只算新的、改过的
 - episode（经历）：对话太长时，滑出窗口的那段的摘要；编程任务每一轮做了什么（改了哪些文件、结果怎样）
 - project（项目约定）：编程任务里记下的项目记忆（正本是 runtime/memory.py 的 project_memory.json），
   放进来是为了对话里也能想起「那个项目的测试怎么跑」
+- message（聊天原话）：桌面端聊天记录的本机索引，只在主动翻以前的对话时查。
 
 检索和资料库（knowledge/store.py）一样，关键词（FTS5 trigram）和向量两路各取前 20，用 RRF 合并：
 专有名词、项目名、命令靠关键词找，「上次那个登录的问题」这种靠意思找。
@@ -43,7 +44,7 @@ MAX_GRAMS = 40
 COMMON = 0.2
 # 每个范围（对话、某个项目）最多留这么多条经历，多了删最早的
 MAX_EPISODES = 300
-FACT, EPISODE, PROJECT = "fact", "episode", "project"
+FACT, EPISODE, PROJECT, MESSAGE = "fact", "episode", "project", "message"
 
 SCHEMA = """
 create table if not exists entries (
@@ -72,6 +73,16 @@ def short_terms(query: str) -> list[str]:
     for run in re.findall(r"[A-Za-z0-9_]{2,}|[一-鿿]{2,}", query):
         grams.extend([run] if run.isascii() else [run[i:i + 2] for i in range(len(run) - 1)])
     return list(dict.fromkeys(g.lower() for g in grams))[:MAX_GRAMS]
+
+
+def _entry_filter(kinds: tuple[str, ...], scope: str | None, since: float | None, until: float | None) -> tuple[str, list[Any]]:
+    terms = [f"kind in ({','.join('?' * len(kinds))})"]
+    args: list[Any] = list(kinds)
+    for term, value in (("scope = ?", scope), ("updated_at >= ?", since), ("updated_at < ?", until)):
+        if value is not None:
+            terms.append(term)
+            args.append(value)
+    return " and ".join(terms), args
 
 
 @dataclass
@@ -103,6 +114,28 @@ class MemoryStore:
         self._vectors: tuple[np.ndarray, list[int]] | None = None
 
     # ---------- 写 ----------
+
+    def sync_messages(self, entries: list[Entry], deleted: set[str], keep: set[str] | None = None) -> int:
+        """同步桌面端增量。首次推送的编号清单还能清掉离线期间删掉的旧消息。"""
+        with self._lock, self._db:
+            rows = self._db.execute("select id, content, meta, updated_at from entries where kind = ?", (MESSAGE,))
+            have = {i: (content, _json(meta), at) for i, content, meta, at in rows}
+            removed = have.keys() & deleted
+            if keep is not None:
+                removed |= have.keys() - keep
+            changed = [e for e in entries if e.id not in deleted and (keep is None or e.id in keep)
+                       and have.get(e.id) != (e.content, e.meta, e.updated_at)]
+            try:
+                embedded = self._embed([e.content for e in changed])
+            except Exception:
+                embedded = None  # 向量出问题时也要删除旧记录并更新全文索引
+            for i in removed:
+                self._delete(i)
+            for j, e in enumerate(changed):
+                self._put(e, embedded[j] if embedded is not None else None)
+            if removed or changed:
+                self._vectors = None
+        return len(removed) + len(changed)
 
     def sync_facts(self, memories: Iterable[Memory]) -> int:
         """桌面端的全部记忆对齐过来：没了的删、新的和改过的写进去。返回改了几条"""
@@ -218,13 +251,16 @@ class MemoryStore:
                 return self._db.execute("select count(*) from entries").fetchone()[0]
             return self._db.execute("select count(*) from entries where kind = ?", (kind,)).fetchone()[0]
 
-    def search(self, query: str, kinds: Iterable[str], scope: str | None = None, k: int = 8) -> list[Hit]:
+    def search(self, query: str, kinds: Iterable[str], scope: str | None = None, k: int = 8, *,
+               since: float | None = None, until: float | None = None) -> list[Hit]:
         """关键词和向量两路一起找，按 RRF 排。scope 给了就只在这个范围里找（对话是空字符串，项目是路径）"""
         query = query.strip()
         kinds = tuple(kinds)
         if not query or not kinds:
             return []
-        allowed = self._ids(kinds, scope)
+        where, bounds = _entry_filter(kinds, scope, since, until)
+        with self._lock:
+            allowed = {r[0] for r in self._db.execute(f"select rid from entries where {where}", bounds)}
         if not allowed:
             return []
         ranks: dict[int, float] = {}
@@ -248,9 +284,10 @@ class MemoryStore:
         if fts:
             with self._lock:
                 rows = self._db.execute(
-                    "select rowid from entries_fts where entries_fts match ? order by bm25(entries_fts) limit ?",
-                    (fts, CANDIDATES * 4)).fetchall()
-            hits = [rid for (rid,) in rows if rid in allowed][:CANDIDATES]
+                    f"select rid from entries_fts join entries on entries_fts.rowid = entries.rid "
+                    f"where entries_fts match ? and {where} order by bm25(entries_fts) limit ?",
+                    (fts, *bounds, CANDIDATES)).fetchall()
+            hits = [rid for (rid,) in rows if rid in allowed]
             for rank, rid in enumerate(hits):
                 keyword.add(rid)
                 ranks[rid] = ranks.get(rid, 0.0) + 1 / (RRF_K + rank + 1)
@@ -272,6 +309,16 @@ class MemoryStore:
                 out.append(Hit(Entry(i, kind, sc, content, _json(meta), updated), round(score, 5),
                                sims.get(rid) if embedder is not None else None, rid in keyword))
         return out
+
+    def around_message(self, entry: Entry, seconds: int = 1800) -> list[Entry]:
+        """取命中消息的前后两句。相隔太久的话不拼进同一个片段。"""
+        select = "select id, kind, scope, content, meta, updated_at from entries where kind = ? and "
+        at = entry.updated_at
+        before = self._list(select + "(updated_at, id) < (?, ?) and updated_at >= ? order by updated_at desc, id desc limit 2",
+                            (MESSAGE, at, entry.id, at - seconds))
+        after = self._list(select + "(updated_at, id) > (?, ?) and updated_at <= ? order by updated_at, id limit 2",
+                           (MESSAGE, at, entry.id, at + seconds))
+        return [*reversed(before), entry, *after]
 
     def close(self) -> None:
         self._db.close()
@@ -330,15 +377,6 @@ class MemoryStore:
                 for rid in found:
                     scores[rid] = scores.get(rid, 0.0) + weight
         return [rid for rid, _ in sorted(scores.items(), key=lambda kv: -kv[1])[:CANDIDATES]]
-
-    def _ids(self, kinds: tuple[str, ...], scope: str | None) -> set[int]:
-        sql = f"select rid from entries where kind in ({','.join('?' * len(kinds))})"
-        args: list[Any] = list(kinds)
-        if scope is not None:
-            sql += " and scope = ?"
-            args.append(scope)
-        with self._lock:
-            return {r[0] for r in self._db.execute(sql, args)}
 
     def _backfill(self, embedder: Embedder) -> None:
         """向量模型没加载好时存进来的，补上向量"""
