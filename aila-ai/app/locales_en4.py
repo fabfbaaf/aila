@@ -1,6 +1,16 @@
 """英文词典（四）：本机 Agent（Codex、Claude Code，runtime/localagents.py、runtime/external.py）"""
 
 EN4: dict[str, str] = {
+    "要给平台的 HTTPS 登录地址，网址里不能带账号和密码。": "Use the platform's HTTPS login URL without a username or password in it.",
+    "平台名最多 64 个字符。": "The platform name can be at most 64 characters.",
+    "要给平台的 HTTPS 登录地址。": "Enter the platform's HTTPS login URL.",
+    "用平台的常用登录地址，不要用带参数、验证码或临时口令的一次性链接。": "Use the platform's regular login URL without query parameters, verification codes, or one-time tokens.",
+    "正在处理平台入口": "Opening or saving the platform link",
+    "记住这个平台的登录入口": "save this platform's login URL",
+    "已保存的平台入口格式有误。": "The saved platform links are in an invalid format.",
+    "读不到已保存的平台入口。": "Could not read the saved platform links.",
+    "没能保存平台入口。": "Could not save the platform link.",
+    "还没记过这个平台的入口，把它的登录地址发给我就可以。": "This platform isn't saved yet. Send me its login URL.",
     "没有叫 {0} 的工具。": "There is no tool called {0}.",
     "只能派给 {0}。": "Can only hand work to {0}.",
     "要写清楚让它做什么。": "Say clearly what it should do.",
