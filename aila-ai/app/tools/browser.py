@@ -1,6 +1,6 @@
 """浏览器相关的两个技能包：
 
-「浏览器」open_url：在用户自己的浏览器里打开网页，让用户自己看。打开网页会产生实际效果
+「浏览器」open_url：用户明确要求时，在系统默认浏览器里打开网页。打开网页会产生实际效果
 （链接可能触发下载、退订这类操作），网址也可能来自被注入的网页内容，所以每次都要用户确认。
 
 「网页操作」browser_*：她用自己的浏览器窗口（单独的 Edge，和用户的浏览器互不相干）去网页上办事——
@@ -40,6 +40,13 @@ def check_url(args: dict[str, Any]) -> str | None:
 def browser_skill(open_url: Callable[[str], bool] = webbrowser.open) -> Skill:
     """open_url：真正打开网址的函数（测试时换成假的）"""
 
+    def validate(args: dict[str, Any]) -> str | None:
+        if problem := check_url(args):
+            return problem
+        if args.get("target") != "system":
+            return "默认用 browser_open 在内置浏览器打开。只有用户明确要求系统默认浏览器时才传 target=system。"
+        return None
+
     async def run(args: dict[str, Any]) -> str:
         url = str(args["url"]).strip()
         if not await asyncio.to_thread(open_url, url):
@@ -48,15 +55,17 @@ def browser_skill(open_url: Callable[[str], bool] = webbrowser.open) -> Skill:
 
     tool = Tool(
         "open_url",
-        "在用户自己的浏览器里打开一个网页，让用户自己看。用户说「打开……网站 / 链接给我看」时使用；"
-        "你自己要读内容用 read_page，要在网页上办事（搜索、点按钮、填表）用 browser_open。",
-        {"type": "object", "properties": {"url": {"type": "string", "description": "完整网址，以 http:// 或 https:// 开头"}}, "required": ["url"]},
+        "仅在用户明确要求用系统默认浏览器时使用。一般的「打开网站、找视频打开给我看」用内置浏览器的 browser_open、browser_click。",
+        {"type": "object", "properties": {
+            "url": {"type": "string", "description": "完整网址，以 http:// 或 https:// 开头"},
+            "target": {"type": "string", "enum": ["system"], "description": "用户明确要求系统默认浏览器才传 system"},
+        }, "required": ["url", "target"]},
         run,
         lambda a: f"正在打开 {urlsplit(str(a.get('url', ''))).hostname or '网页'}",
         risk="write",
         action="在浏览器里打开这个网页",
         detail=lambda a: str(a.get("url", "")).strip(),
-        validate=check_url,
+        validate=validate,
     )
     return Skill("browser", "浏览器", "在你的浏览器里打开网页（每次都会先问你）", [tool])
 
@@ -171,19 +180,19 @@ def browse_skill(session: BrowserSession) -> Skill:
     tools = [
         Tool(
             "browser_open",
-            "在你自己的浏览器窗口里打开网页，去网页上办事（搜索、点链接、填表）。用户能看到这个窗口。"
-            "返回页面标题、可以操作的元素（带编号）和正文节选，之后用编号操作。只是读一篇文章用 read_page 更快。",
+            "默认用这个打开网站、链接或视频给用户看。在可见的内置浏览器当前标签页打开网址，第一次才启动浏览器。"
+            "返回页面标题、元素编号和正文节选。继续在当前网站搜索时，先用 browser_read 看当前页，再用 browser_type 操作搜索框。",
             {"type": obj, "properties": {"url": {"type": "string", "description": "完整网址，以 http:// 或 https:// 开头"}}, "required": ["url"]},
             wrap(open_), lambda a: f"正在打开 {urlsplit(str(a.get('url', ''))).hostname or '网页'}",
             validate=check_url,
         ),
         Tool(
-            "browser_read", "重新看一下浏览器里现在的页面（页面可能自己变了，或者编号对不上时）。",
+            "browser_read", "读取内置浏览器当前标签页。继续在已经打开的网站搜索或点击时，先读当前页，也可以用来刷新元素编号。",
             {"type": obj, "properties": {}}, wrap(read), lambda _: "正在看网页",
         ),
         Tool(
             "browser_click",
-            "点击页面上的元素（链接、按钮、勾选框、标签页……）。点普通链接直接打开；点其他按钮会先问用户。",
+            "点击页面上的元素（链接、按钮、勾选框、标签页……）。普通链接和视频结果直接在当前标签页打开；点其他按钮会先问用户。",
             {"type": obj, "properties": {"ref": REF}, "required": ["ref"]},
             wrap(click), lambda a: f"正在点{label_of(a, '网页')}",
             risk="mixed", needs_confirm=click_confirm,
@@ -191,7 +200,7 @@ def browse_skill(session: BrowserSession) -> Skill:
         ),
         Tool(
             "browser_type",
-            "在输入框里填内容；submit=true 时填完按回车提交。搜索框这类提交直接做，其他表单的提交会先问用户。"
+            "在当前页的输入框填写内容。站内搜索用搜索框的编号作 ref，填关键词并传 submit=true。GET 搜索直接在当前标签页提交，其他表单的提交会先问用户。"
             "密码、卡号、验证码不能填，要用户自己来。",
             {"type": obj, "properties": {
                 "ref": REF,

@@ -187,7 +187,12 @@ def test_only_web_pages_can_be_opened(url: str, ok: bool) -> None:
 async def test_open_url_uses_the_browser_after_approval() -> None:
     opened: list[str] = []
     box = SkillRegistry([browser_skill(lambda u: opened.append(u) is None)]).toolbox()
-    call = ToolCall("c", "open_url", '{"url": " https://github.com "}')
+    default = ToolCall("default", "open_url", '{"url": "https://github.com"}')
+    assert box.confirmation(default) is None
+    assert "默认用 browser_open" in await box.run(default, approved=True)
+    assert opened == []
+
+    call = ToolCall("c", "open_url", '{"url": " https://github.com ", "target": "system"}')
 
     ask = box.confirmation(call)
     assert ask is not None and ask.skill == "浏览器" and ask.detail == "https://github.com"
@@ -236,7 +241,7 @@ async def test_confirm_endpoint_end_to_end(approved: bool) -> None:
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             chat = asyncio.create_task(
-                client.post("/chat", json={"messages": [{"role": "user", "content": "帮我打开 https://github.com"}]})
+                client.post("/chat", json={"messages": [{"role": "user", "content": "用系统默认浏览器打开 https://github.com"}]})
             )
             confirm_id = await wait_confirm(confirms, chat)
             res = await client.post("/chat/confirm", json={"id": confirm_id, "approved": approved})

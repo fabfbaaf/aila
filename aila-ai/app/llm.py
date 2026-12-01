@@ -214,12 +214,12 @@ class MockModel:
             elif text.startswith("我这边报错了") and "code_locate" in names:  # 看屏幕看到的报错：先找出错的代码
                 reply = "[think]我看一下是哪里的代码……"
                 call = ToolCall("mock-locate", "code_locate", json.dumps({"error": text}, ensure_ascii=False))
-            elif url and ("网页上" in text or "你的浏览器" in text) and "browser_open" in names:
+            elif url and "打开" in text and ("系统浏览器" in text or "系统默认浏览器" in text) and "open_url" in names:
+                reply = "[nod]好，我用系统浏览器打开。"
+                call = ToolCall("mock-open", "open_url", json.dumps({"url": url.group(0), "target": "system"}))
+            elif url and any(word in text for word in ("打开", "网页上", "你的浏览器")) and "browser_open" in names:
                 reply = "[nod]好，我去看看。"
                 call = ToolCall("mock-browse", "browser_open", json.dumps({"url": url.group(0)}))
-            elif url and "打开" in text and "open_url" in names:
-                reply = "[nod]好，我帮你打开。"
-                call = ToolCall("mock-open", "open_url", json.dumps({"url": url.group(0)}))
             elif url and "read_page" in names:
                 reply = "[nod]好，我看一下。"
                 call = ToolCall("mock-read", "read_page", json.dumps({"url": url.group(0)}))

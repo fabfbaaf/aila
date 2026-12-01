@@ -171,6 +171,31 @@ def test_only_its_own_tools_are_allowed(tmp_path: Path) -> None:
         assert res.outcome.option_id == "n"
 
 
+def test_antigravity_passes_declared_mcp_tools_to_ailas_own_permissions(tmp_path: Path) -> None:
+    """反重力的工具标题多一个 Run，MCP 各段也只用一个下划线。"""
+    brain, _ = make(tmp_path, [], engine="antigravity")
+    tools = ("web_search", "browser_open", "open_url")
+    brain._specs = [{"name": name} for name in tools]
+    opts = [schema.PermissionOption(option_id="y", name="y", kind="allow_once"),
+            schema.PermissionOption(option_id="n", name="n", kind="reject_once")]
+    for name in tools:
+        call = schema.ToolCallUpdate(tool_call_id=name, title=f"Run mcp_aila_chat_{name}", kind="other")
+        assert brain.on_permission(call, opts).outcome.option_id == "y"
+
+    brain.on_update(schema.ToolCallStart(tool_call_id="saved", title="Run mcp_aila_chat_browser_open", kind="other"))
+    assert brain.on_permission(schema.ToolCallUpdate(tool_call_id="saved"), opts).outcome.option_id == "y"
+
+    rejected = [
+        ("Run mcp_other_browser_open", None),
+        ("Run mcp_aila_chat_browser_click", None),
+        ("Run browser_open", None),
+        ("Run mcp_aila_chat_browser_open", {"command": "echo not permitted"}),
+    ]
+    for title, raw in rejected:
+        call = schema.ToolCallUpdate(tool_call_id="foreign", title=title, raw_input=raw)
+        assert brain.on_permission(call, opts).outcome.option_id == "n"
+
+
 def test_deferred_tools_are_unwrapped(tmp_path: Path) -> None:
     """CodeBuddy 调外部工具时标题是 DeferExecuteTool，真工具名在 toolName：艾拉的工具放行，它自己的定时任务不批"""
     brain, _ = make(tmp_path, [], engine="codebuddy")
