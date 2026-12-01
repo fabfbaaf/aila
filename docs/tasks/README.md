@@ -2,11 +2,30 @@
 
 ## 待做（Codex）
 
-三个互不依赖，可以并行（都会改 `shared/locales/` 的英文词条，合并时两边都留）：
+分三条线，线和线之间互不依赖，可以各开一个分支并行做。很多任务都会改 `shared/locales/` 的英文词条和系统提示词（`aila-ai/app/persona.py`），合并时两边都留；系统提示词只加不改，攒在一次提交里（前缀缓存）。
 
-- [12 命令面板能找任务和项目，在哪儿都能叫出来](12-palette-search.md)
-- [13 首次引导不挡操作](13-inline-onboarding.md)
-- [14 「关联 Gemini 对话」只在用得上的地方出现](14-gemini-button.md)
+**长期记忆**（参考 Claude 的记忆：当场记、看得见、能撤销，过时的留历史，能翻以前的对话）
+
+- [15 对话里当场记住、忘掉，看得见记了什么](15-remember-in-chat.md)：`remember` / `forget` 工具、「记下了」小条和撤销、「这段对话不记」、敏感信息不记
+- [16 记忆留历史、定期整理](16-memory-history.md)：**等 15 合并后再做**
+- [17 翻以前的对话](17-chat-search.md)：聊天记录建索引、`search_chats` 工具；和 15 并行
+
+**对话里直接操作电脑**
+
+- [18 能看图的模型就把图给它看](18-vision-models.md)：消息带图、认出哪个模型能看图
+- [19 按界面元素点（什么模型都能用）](19-computer-elements.md)：UI Automation + OCR 兜底，确认带截图、碰不得的窗口、Esc 停下；和 18 并行
+- [20 看截图点（能看图的模型）](20-computer-vision.md)：**等 18 和 19 都合并后再做**
+
+**她自己**
+
+- [21 日和的表情、动作和口型对上她的标签](21-hiyori-motions.md)
+- [22 人格评测加上多轮对话](22-persona-multiturn.md)
+
+要用真的大模型跑的（18、20、22 里写了），先问用户。
+
+## 已完成
+
+- [12 命令面板能找任务和项目](12-palette-search.md)（[结果](12-palette-search-result.md)）、[13 首次引导不挡操作](13-inline-onboarding.md)（[结果](13-inline-onboarding-result.md)）、[14 「关联 Gemini 对话」入口](14-gemini-button.md)（[结果](14-gemini-button-result.md)）：都已合并；12 的跨应用快捷键还要在真机上看
 
 ## 待验收
 
