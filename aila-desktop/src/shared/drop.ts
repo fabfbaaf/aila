@@ -140,3 +140,17 @@ export function mentionQuery(beforeCaret: string): string | null {
   const m = /(^|\s)@([^\s@]{0,30})$/.exec(beforeCaret)
   return m ? m[2] : null
 }
+
+/** 对话框里这句话「开成任务」交给任务页：话原样带过去，话里还 @ 着的最后一个项目就是在哪做（没有就用任务页默认的） */
+export interface TaskDraft {
+  goal: string
+  project: { name: string; path: string } | null
+}
+
+export function taskFromDraft(said: string, mentions: Mention[]): TaskDraft | null {
+  const goal = said.trim()
+  if (!goal) return null
+  const projects = mentions.filter((m) => m.kind === 'project' && new RegExp(`(^|\\s)@${m.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=\\s|$)`).test(goal))
+  const last = projects.at(-1)
+  return { goal: goal.slice(0, 4000), project: last ? { name: last.name, path: last.ref } : null }
+}

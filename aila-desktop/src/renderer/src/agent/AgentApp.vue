@@ -15,7 +15,7 @@ const MODE_HINTS = localized(MODE_HINTS_RAW)
 import { commandMenu, pickOnEnter, SOURCE_LABEL, type MenuItem } from './commands'
 import { Transcript, endStats, endText, engineUsageLine, type EndItem, type ToolItem, type UndoPreview } from './fold'
 import { renderMarkdown } from './markdown'
-import { newTaskRequest } from '../shell/intents'
+import { newTaskDraft, newTaskRequest } from '../shell/intents'
 import { createAgentSource, type ProjectChoice } from './source'
 import { LAST_MODE, LAST_PROJECT, defaultProject, lastMode, mentionedProject, modeToRemember, stripMention } from './quickTask'
 import { buildTrace } from './trace'
@@ -470,6 +470,17 @@ watch(picking, (open) => {
 watch(pickerChoices, (list) => {
   if (picking.value && !newPath.value) newPath.value = defaultProject(list, readStore(LAST_PROJECT))
 })
+// 对话页「开成任务」：弹窗里填好那句话和项目（还没登记过的项目放在最前面），你按回车才开
+watch(newTaskDraft, (d) => {
+  if (!d) return
+  newGoal.value = d.goal
+  if (d.project) {
+    if (!pickerChoices.value.some((c) => samePath(c.path, d.project!.path))) otherChoice.value = { ...d.project }
+    newPath.value = d.project.path
+  }
+  newTaskDraft.value = null
+  picking.value = true
+}, { immediate: true })
 // 话里打了「@项目名」：选上那个项目
 watch(newGoal, (goal) => {
   const hit = mentionedProject(goal, pickerChoices.value)
