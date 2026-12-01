@@ -44,9 +44,8 @@ import GeminiConversation from './GeminiConversation.vue'
 
 const source = createAgentSource()
 
-async function saveGeminiLink(url: string | null): Promise<void> {
-  const sid = current.value?.id
-  if (!sid || !source.linkGemini) return
+async function saveGeminiLink(sid: string, url: string | null): Promise<void> {
+  if (!source.linkGemini) return
   const saved = await source.linkGemini(sid, url)
   if (current.value?.id === sid) current.value.gemini_url = saved.gemini_url
   const listed = sessions.value.find((session) => session.id === sid)
@@ -1327,9 +1326,11 @@ onBeforeUnmount(() => {
                 <span v-if="s.waiting" class="meta-wait">{{ WAITING[s.waiting] }}</span>
                 <span v-if="conflicts[s.id]" class="meta-conflict" :title="conflictTip(conflicts[s.id])">{{ tr('可能冲突') }}</span>
               </div>
-              <button class="more" :title="tr('改名、删除')" :aria-label="tr('改名、删除')" @click.stop="toggleMenu(s.id)"><Icon name="more" :size="16" :stroke="2.4" /></button>
+              <button class="more" :title="tr('任务选项')" :aria-label="tr('任务选项')"
+                :aria-expanded="menuFor === s.id" @click.stop="toggleMenu(s.id)"><Icon name="more" :size="16" :stroke="2.4" /></button>
               <div v-if="menuFor === s.id" class="menu-pop" role="menu" @click.stop>
                 <button role="menuitem" @click="startRename(s)"><Icon name="pencil" :size="15" />{{ tr('改名') }}</button>
+                <GeminiConversation v-if="source.linkGemini && !s.gemini_url" :sid="s.id" :save="saveGeminiLink" />
                 <button role="menuitem" class="danger" @click="askDelete(s)"><Icon name="trash" :size="15" />{{ tr('删除') }}</button>
               </div>
             </template>
@@ -1390,10 +1391,11 @@ onBeforeUnmount(() => {
           :title="foldCode ? tr('改文件的卡片只显示一行，点卡片能单独看') : tr('改文件的卡片都展开 diff')" @click="foldCode = !foldCode">
           {{ foldCode ? tr('展开代码') : tr('收起代码') }}
         </button>
+        <div v-if="current.gemini_url && source.linkGemini" class="head-actions">
+          <GeminiConversation :key="current.id" :sid="current.id" :url="current.gemini_url"
+            :save="saveGeminiLink" :open-external="source.openGemini" />
+        </div>
       </header>
-      <GeminiConversation v-if="current && source.linkGemini" :key="current.id"
-        :url="current.gemini_url" :save="saveGeminiLink"
-        :open-external="source.openGemini" />
 
       <div v-if="current && view === 'trace'" class="scroll">
         <TraceView :turns="trace" />
