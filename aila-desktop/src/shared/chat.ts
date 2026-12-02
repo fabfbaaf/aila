@@ -27,6 +27,9 @@ export type ChatContentPart = { type: 'text'; text: string } | { type: 'image_ur
 export interface ChatMessage {
   role: 'user' | 'assistant'
   content: string | ChatContentPart[]
+  /** 对话记录编号由主进程用于查询这段对话的隐私标记。 */
+  id?: string
+  private?: boolean
 }
 
 /** IPC 只收本地预处理后的截图，不收远程地址。 */
@@ -110,6 +113,8 @@ export type ChatEvent =
   | { type: 'open_page'; route: unknown }
   /** 她记下了一个提醒（对话里的「提醒」技能包）：主进程存起来，到点叫你。at 是带时区的 ISO 时间 */
   | { type: 'reminder'; at: string; text: string }
+  /** 她当场记下、改了、忘掉一件事（对话里的「记忆」技能包）：主进程执行，补上 label（显示的话）和 undo（撤销编号）再转给窗口 */
+  | { type: 'memory'; op: unknown; before: string | null; label?: string; undo?: string }
   | { type: 'done' }
   | { type: 'error'; code: ChatErrorCode; message: string }
 

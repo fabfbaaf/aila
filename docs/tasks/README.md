@@ -6,9 +6,8 @@
 
 **长期记忆**（参考 Claude 的记忆：当场记、看得见、能撤销，过时的留历史，能翻以前的对话）
 
-- [15 对话里当场记住、忘掉，看得见记了什么](15-remember-in-chat.md)：`remember` / `forget` 工具、「记下了」小条和撤销、「这段对话不记」、敏感信息不记
-- [16 记忆留历史、定期整理](16-memory-history.md)：**等 15 合并后再做**
-- [17 翻以前的对话](17-chat-search.md)：聊天记录建索引、`search_chats` 工具；和 15 并行
+- [16 记忆留历史、定期整理](16-memory-history.md)：15 已经做完，可以开始（先看 [15 的结果](15-remember-in-chat-result.md)：记忆操作、撤销、`main/offRecord.ts` 怎么接的）
+- [17 翻以前的对话](17-chat-search.md)：聊天记录建索引、`search_chats` 工具。「这段不记」时说的话在 `main/offRecord.ts` 里有编号，索引要跳过
 
 **对话里直接操作电脑**
 
@@ -19,12 +18,12 @@
 **她自己**
 
 - [21 日和的表情、动作和口型对上她的标签](21-hiyori-motions.md)
-- [22 人格评测加上多轮对话](22-persona-multiturn.md)
 
-要用真的大模型跑的（18、20、22 里写了），先问用户。
+要用真的大模型跑的（18、20 里写了），先问用户。
 
 ## 已完成
 
+- [15 对话里当场记住、忘掉](15-remember-in-chat.md)（[结果](15-remember-in-chat-result.md)）、[22 人格评测加上多轮对话](22-persona-multiturn.md)（[结果](22-persona-multiturn-result.md)）：Claude 做的；22 的真模型前后对比还没跑
 - [12 命令面板能找任务和项目](12-palette-search.md)（[结果](12-palette-search-result.md)）、[13 首次引导不挡操作](13-inline-onboarding.md)（[结果](13-inline-onboarding-result.md)）、[14 「关联 Gemini 对话」入口](14-gemini-button.md)（[结果](14-gemini-button-result.md)）：都已合并；12 的跨应用快捷键还要在真机上看
 
 ## 待验收

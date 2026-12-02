@@ -92,6 +92,7 @@ it('最近两张截图进传输，历史和同步记录只留 OCR', () => {
   conv.send('看这两张', false, [picture(1), picture(2)])
   conv.send('这张呢', false, [picture(3)])
   expect(saved.map((m) => m.content)).toEqual(['看这两张\n[图片：按钮 1]\n[图片：按钮 2]', '这张呢\n[图片：按钮 3]'])
+  expect(transport.sent[0][0].id).toBe(saved[0].id)
   const first = transport.sent[0][0].content
   expect(Array.isArray(first) && first.filter((p) => p.type === 'image_url')).toHaveLength(2)
   const sent = transport.sent[1]
@@ -383,7 +384,7 @@ describe('Conversation 的重说一遍、改了再发、做了哪几步', () => 
     const { conv, transport, saved, removed, talk } = chat()
     expect(conv.regenerate()).toBe(true)
     expect(removed).toEqual([saved[1].id])
-    expect(transport.sent.at(-1)).toEqual([{ role: 'user', content: '运费多少' }])
+    expect(transport.sent.at(-1)?.map(({ role, content }) => ({ role, content }))).toEqual([{ role: 'user', content: '运费多少' }]) // 还带着编号（主进程查「这段不记」用）
     expect(conv.regenerate()).toBe(false) // 正在说
     transport.push({ type: 'text', text: '十二块。' })
     transport.push({ type: 'done' })
@@ -401,7 +402,7 @@ describe('Conversation 的重说一遍、改了再发、做了哪几步', () => 
     expect(conv.editLast('  ')).toBe(false)
     expect(conv.editLast('到上海运费多少')).toBe(true)
     expect(removed).toEqual([saved[0].id, saved[1].id])
-    expect(transport.sent.at(-1)).toEqual([{ role: 'user', content: '到上海运费多少' }])
+    expect(transport.sent.at(-1)?.map(({ role, content }) => ({ role, content }))).toEqual([{ role: 'user', content: '到上海运费多少' }])
   })
 
   it('她做了哪几步：推给主窗口、跟着回答存下来，本机地址不要', () => {

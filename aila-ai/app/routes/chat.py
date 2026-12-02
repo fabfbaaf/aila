@@ -32,6 +32,7 @@ from ..i18n import localize, localize_event
 from ..sse import with_heartbeat
 from ..tags import Event
 from ..tools import SkillRegistry
+from ..tools.memory import RECALL, Recall
 from ..vision import ChatContent, ImagePart, apply_image_budget, as_text, chat_can_see, join_content, load_chat_image, prepare_image
 
 log = logging.getLogger("aila")
@@ -41,6 +42,8 @@ router = APIRouter()
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: ChatContent
+    # 「这段对话不记」时说的（桌面端标）：不写进对话摘要；最新一句是的话，这次不给记忆工具
+    private: bool = False
 
 
 class MemoryIn(BaseModel):
@@ -183,7 +186,8 @@ async def chat(
     deps.get_phone().remember_skills(req.skills)  # 手机上聊天也按桌面端的技能包开关来（见 app/phone）
     s = deps.settings
     # 只把浏览器状态放进这一轮的背景，固定的系统提示词继续命中前缀缓存。
-    toolbox = await asyncio.to_thread(registry.toolbox, req.skills)
+    off_record = req.messages[-1].private
+    toolbox = await asyncio.to_thread(registry.toolbox, {**req.skills, "memory": False} if off_record else req.skills)
     context = await memory_context(req, embedder, store, await asyncio.to_thread(herself_note))
     if "browser_read" in toolbox.names and deps.get_browser().is_open:
         context += "\n内置浏览器已打开。继续在网页上操作时先用 browser_read 读取当前标签页。"
@@ -199,11 +203,15 @@ async def chat(
     start = window_start(len(req.messages), s.max_history)
     if start:
         try:
-            deps.digester.schedule(model, store, [Line(m.role, as_text(m.content)) for m in req.messages[:start]])
+            deps.digester.schedule(model, store, [Line(m.role, as_text(m.content)) for m in req.messages[:start] if not m.private])
         except Exception as err:
             log.warning("安排对话摘要失败：%s", err)
     # 对话的大脑：设置里选了本机的 Codex / Claude Code 就交给它想（app/brain.py），流程、工具、确认都不变
     brain = deps.get_chat_brain() or model
+
+    # 记忆工具要知道现在记着哪些（同一件事改原来那条、按意思找要忘掉的）。在这里设，不在 events() 里：
+    # with_heartbeat 每一步都在新的 task 里推进生成器，生成器里设的上下文变量下一步就没了；这里设的会被那些 task 复制过去
+    RECALL.set(Recall([m.to_memory() for m in req.memories], embedder))
 
     async def events() -> AsyncIterator[str]:
         try:

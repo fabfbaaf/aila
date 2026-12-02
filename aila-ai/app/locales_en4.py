@@ -199,4 +199,9 @@ EN4: dict[str, str] = {
     "在终端里打开 qwen，输入 /auth 选择登录方式": "Open qwen in a terminal and type /auth to pick a sign-in method",
     "在终端里打开 mcode，输入 /login 登录 MiniMax": "Open mcode in a terminal and type /login to sign in to MiniMax",
     "安装说明：{0}": "Install guide: {0}",
+    # 对话里当场记住、忘掉（tools/memory.py）
+    "记忆": "Memory",
+    "对话里当场记住、忘掉一件事（「记住我对花生过敏」「忘掉我的地址」）": "Remember or forget something right in the chat (\"remember I'm allergic to peanuts\", \"forget my address\")",
+    "正在记一件事": "Remembering something",
+    "正在忘掉一件事": "Forgetting something",
 }
