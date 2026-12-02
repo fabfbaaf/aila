@@ -7,6 +7,19 @@ import { Saver } from './persist'
 const KINDS: readonly MemoryKind[] = ['profile', 'preference', 'event', 'other']
 
 const SAVE_DELAY_MS = 300
+const MAX_HISTORY = 50
+
+export interface MemoryChange {
+  before: StoredMemory | null
+  after: StoredMemory
+}
+
+function sameVersion(a: StoredMemory, b: StoredMemory): boolean {
+  return a.content === b.content && a.kind === b.kind && (a.expiresAt ?? null) === (b.expiresAt ?? null)
+    && (a.archivedAt ?? null) === (b.archivedAt ?? null)
+    && JSON.stringify(a.history ?? []) === JSON.stringify(b.history ?? [])
+    && a.updatedAt === b.updatedAt && !!a.deleted === !!b.deleted
+}
 
 /**
  * 她记得的事，本地存一份（没登录也能用）。和对话记录一样也是同步的发件箱：dirty 的就是还没传上去的。
@@ -34,9 +47,10 @@ export class MemoryStore {
     }
   }
 
-  /** 给界面和 AI 服务用：没删的，最近更新的在前 */
-  list(): StoredMemory[] {
-    return [...this.items.values()].filter((m) => !m.deleted).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+  /** 默认给当前记忆的调用方。记忆页和完整同步可以同时读以前的。 */
+  list(includeArchived = false): StoredMemory[] {
+    return [...this.items.values()].filter((m) => !m.deleted && (includeArchived || !m.archivedAt))
+      .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
   }
 
   dirty(): StoredMemory[] {
@@ -54,9 +68,14 @@ export class MemoryStore {
         changed = true
       } else {
         const m = this.items.get(op.id)
-        if (!m || m.deleted) continue
-        if (op.op === 'delete') this.remove(m, at)
-        else Object.assign(m, { content: op.content, kind: op.kind, expiresAt: op.expiresAt, updatedAt: at, dirty: true })
+        if (!m || m.deleted || m.archivedAt) continue
+        if (op.op === 'delete') this.items.set(m.id, { ...m, archivedAt: at, updatedAt: at, dirty: true })
+        else {
+          if (m.content === op.content && m.kind === op.kind && (m.expiresAt ?? null) === op.expiresAt) continue
+          const { content, kind, expiresAt, updatedAt } = m
+          const history = [...(m.history ?? []), { content, kind, expiresAt: expiresAt ?? null, updatedAt, replacedAt: at }].slice(-MAX_HISTORY)
+          this.items.set(m.id, { ...m, content: op.content, kind: op.kind, expiresAt: op.expiresAt, history, updatedAt: at, dirty: true })
+        }
         changed = true
       }
     }
@@ -64,19 +83,46 @@ export class MemoryStore {
     return changed
   }
 
-  /** 执行一条（她在对话里当场记、忘的）：返回改之前的那条和新加的编号（撤销用）；没变化返回 null */
-  applyOne(op: MemoryOp, now = new Date()): { before: StoredMemory | null; addedId: string | null } | null {
+  /** 返回前后版本，撤销时核对没有被另一项操作覆盖。 */
+  applyOne(op: MemoryOp, now = new Date()): MemoryChange | null {
     if (op.op === 'add') {
       const at = now.toISOString()
       const id = randomUUID()
-      this.items.set(id, { id, content: op.content, kind: op.kind, expiresAt: op.expiresAt, createdAt: at, updatedAt: at, dirty: true })
+      const after = { id, content: op.content, kind: op.kind, expiresAt: op.expiresAt, createdAt: at, updatedAt: at, dirty: true }
+      this.items.set(id, after)
       this.scheduleSave()
-      return { before: null, addedId: id }
+      return { before: null, after }
     }
     const m = this.items.get(op.id)
     if (!m || m.deleted) return null
-    const before = { ...m }
-    return this.apply([op], now) ? { before, addedId: null } : null
+    return this.apply([op], now) ? { before: m, after: this.items.get(op.id)! } : null
+  }
+
+  /** 整理前落盘的是这对前后版本；提交时只处理仍和快照一致的记录。 */
+  archiveChange(before: StoredMemory, at: string): MemoryChange | null {
+    const m = this.items.get(before.id)
+    if (!m || m.deleted || m.archivedAt || !sameVersion(m, before)) return null
+    return { before: m, after: { ...m, archivedAt: at, updatedAt: at, dirty: true } }
+  }
+
+  matchesVersion(snapshot: StoredMemory): boolean {
+    const current = this.items.get(snapshot.id)
+    return !!current && sameVersion(current, snapshot)
+  }
+
+  restoreChanges(changes: MemoryChange[], undo: boolean, now = new Date()): number {
+    let changed = 0
+    for (const { before, after } of changes) {
+      const m = this.items.get(after.id)
+      const expected = undo ? after : before
+      const next = undo ? before : after
+      if (!m || m.deleted || !expected || !sameVersion(m, expected)) continue
+      if (next) this.items.set(m.id, { ...next, seq: m.seq, updatedAt: undo ? now.toISOString() : after.updatedAt, dirty: true })
+      else this.remove(m, now.toISOString())
+      changed++
+    }
+    if (changed) this.scheduleSave()
+    return changed
   }
 
   /** 用户在界面上删掉一条 */
@@ -97,19 +143,22 @@ export class MemoryStore {
     return alive.length
   }
 
-  markSynced(id: string, seq: number): void {
+  markSynced(id: string, seq: number, sent?: StoredMemory): void {
     const m = this.items.get(id)
     if (!m) return
-    m.dirty = false
-    m.seq = seq
-    if (m.deleted) this.items.delete(id) // 删除已经传上去了，本地不用再留墓碑
+    if (sent && sent !== m) {
+      // 请求返回时这条记忆又被改过，新的版本（包括墓碑）还要再传。
+      this.items.set(id, { ...m, seq })
+    } else if (m.deleted) this.items.delete(id)
+    else this.items.set(id, { ...m, seq, dirty: false })
     this.scheduleSave()
   }
 
   /** 云端说这条早就删了（410）：放弃本地的修改，也删掉 */
-  markGone(id: string): void {
-    this.items.delete(id)
-    this.scheduleSave()
+  markGone(id: string): boolean {
+    const changed = this.items.delete(id)
+    if (changed) this.scheduleSave()
+    return changed
   }
 
   /** 云端的变化。返回界面要不要刷新 */
@@ -117,7 +166,7 @@ export class MemoryStore {
     const local = this.items.get(remote.id)
     if (remote.deleted) {
       if (!local || local.deleted) {
-        if (local) this.items.delete(remote.id)
+        if (local) this.markGone(remote.id)
         return false
       }
       this.items.delete(remote.id) // 删除优先
@@ -159,7 +208,8 @@ export class MemoryStore {
       const updated = Date.parse(m.updatedAt)
       if (!m.id || !m.content || this.items.has(m.id) || !(updated > since)) continue
       const kind = (KINDS as readonly string[]).includes(m.kind) ? (m.kind as MemoryKind) : 'other'
-      this.items.set(m.id, { id: m.id, content: m.content, kind, expiresAt: m.expiresAt, createdAt: m.updatedAt || at, updatedAt: m.updatedAt || at, dirty: true })
+      this.items.set(m.id, { id: m.id, content: m.content, kind, expiresAt: m.expiresAt, history: m.history, archivedAt: m.archivedAt,
+        createdAt: m.updatedAt || at, updatedAt: m.updatedAt || at, dirty: true })
       n++
     }
     if (n) this.scheduleSave()
@@ -167,11 +217,8 @@ export class MemoryStore {
   }
 
   private remove(m: StoredMemory, at: string): void {
-    if (m.seq === undefined) {
-      this.items.delete(m.id) // 从没传上去过，直接删，不用通知云端
-      return
-    }
-    Object.assign(m, { deleted: true, content: '', updatedAt: at, dirty: true })
+    // 即使没有序号，之前的上传也可能正在进行或在服务端已写入但未收到回执。
+    this.items.set(m.id, { ...m, deleted: true, content: '', history: undefined, archivedAt: undefined, updatedAt: at, dirty: true })
   }
 
   private scheduleSave(): void {

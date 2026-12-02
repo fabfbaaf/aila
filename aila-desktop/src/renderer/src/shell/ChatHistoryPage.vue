@@ -58,7 +58,7 @@ function chipText(label: string): string {
 const undoNote = ref('')
 async function undoMemory(token: string): Promise<void> {
   undoNote.value = ''
-  if (!(await bridge?.memoryUndo(token))) undoNote.value = t('这条撤销不了了（重启过）：去「记忆」页改。')
+  if (!(await bridge?.memoryUndo(token))) undoNote.value = t('这次改动已经无法撤销，可以去「记忆」页查看。')
 }
 
 /** 还没聊过时给的几句开头：点了只是填进输入框，改完自己发（发出去才花钱） */

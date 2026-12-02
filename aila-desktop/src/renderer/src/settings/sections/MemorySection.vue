@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { t, dateText } from '../../i18n'
 import { computed, onActivated, onMounted, ref } from 'vue'
-import { MEMORY_MAX, type MemoryEpisode, type MemoryKind, type StoredMemory } from '../../../../shared/cloud'
+import { MEMORY_MAX, type MemoryEpisode, type MemoryKind, type MemoryMaintenanceReason, type StoredMemory } from '../../../../shared/cloud'
 import { bridge } from '../../platform/bridge'
 import { store } from '../store'
+import MemoryVersions from './MemoryVersions.vue'
 
 const api = bridge!
 const confirming = ref(false)
@@ -15,9 +16,39 @@ const GROUPS: { kind: MemoryKind; name: string }[] = [
   { kind: 'other', name: '其他' }
 ]
 
+const current = computed(() => store.memories.filter((m) => !m.archivedAt))
+const archived = computed(() => store.memories.filter((m) => m.archivedAt))
 const groups = computed(() =>
-  GROUPS.map((g) => ({ ...g, items: store.memories.filter((m) => m.kind === g.kind) })).filter((g) => g.items.length)
+  GROUPS.map((g) => ({ ...g, items: current.value.filter((m) => m.kind === g.kind) })).filter((g) => g.items.length)
 )
+const maintenance = computed(() => store.memoryMaintenance)
+const undoing = ref(false)
+const maintenanceNote = ref('')
+
+function maintenanceTitle(at: string, n: number): string {
+  const day = new Date(at)
+  return day.toDateString() === new Date().toDateString()
+    ? t('今天整理了 {n} 条', { n })
+    : t('{date} 整理了 {n} 条', { date: dateText(day), n })
+}
+
+function reasonLabel(reason: MemoryMaintenanceReason): string {
+  if (reason === 'expired') return t('已过期')
+  if (reason === 'duplicate') return t('重复')
+  return t('已有更新的记忆')
+}
+
+async function undoMaintenance(at: string, total: number): Promise<void> {
+  undoing.value = true
+  try {
+    const n = await api.memoryUndoMaintenance(at)
+    maintenanceNote.value = n === total
+      ? t('已撤销这次整理。')
+      : t('恢复了 {n} 条，其他记忆后来有过改动。', { n })
+  } finally {
+    undoing.value = false
+  }
+}
 
 function until(m: StoredMemory): string {
   if (!m.expiresAt) return ''
@@ -133,7 +164,7 @@ async function forgetAll(): Promise<void> {
 <template>
   <h2>{{ t('她记得的事') }}</h2>
   <p class="lead">
-    {{ t('她从聊天里自己整理出来的，聊天时会挑相关的几条用上。不想让她记得的直接删掉，也可以对她说「忘掉……」。登录后在你的几台电脑之间同步，在一台上删掉，别的也会删掉。') }}
+    {{ t('聊天时她会挑相关的记忆用上。对她说「忘掉……」，记忆会移到「以前的」。在这里删除会永久移除这条记忆和它的历史，登录后也会同步到其他设备。') }}
   </p>
 
   <div class="card add">
@@ -179,15 +210,48 @@ async function forgetAll(): Promise<void> {
           </td>
         </template>
         <template v-else>
-          <td>{{ m.content }}</td>
+          <td>{{ m.content }}<MemoryVersions :versions="m.history" /></td>
           <td class="meta">{{ until(m) }}</td>
           <td class="del">
             <button class="x" :title="t('改一下')" @click="startEdit(m)">✎</button>
-            <button class="x" :title="t('让她忘掉这件事')" @click="forget(m.id)">×</button>
+            <button class="x" :title="t('永久删除这条记忆')" @click="forget(m.id)">×</button>
           </td>
         </template>
       </tr>
     </table>
+  </div>
+
+  <div v-if="archived.length" class="card">
+    <details>
+      <summary>{{ t('以前的') }} <span class="count">{{ archived.length }}</span></summary>
+      <table class="list">
+        <tr v-for="m in archived" :key="m.id">
+          <td>{{ m.content }}<MemoryVersions :versions="m.history" /></td>
+          <td class="meta">{{ t('{date} 归档', { date: dateText(new Date(m.archivedAt!)) }) }}</td>
+          <td class="del"><button class="x" :title="t('永久删除这条记忆')" @click="forget(m.id)">×</button></td>
+        </tr>
+      </table>
+    </details>
+  </div>
+
+  <div v-if="maintenance" class="card">
+    <details v-if="maintenance.changes.length">
+      <summary>{{ maintenanceTitle(maintenance.at, maintenance.changes.length) }}</summary>
+      <table class="list">
+        <tr v-for="(change, i) in maintenance.changes" :key="i">
+          <td>{{ change.content }}</td>
+          <td class="meta">{{ reasonLabel(change.reason) }}</td>
+        </tr>
+      </table>
+      <button
+        v-if="!maintenance.undone"
+        class="btn"
+        :disabled="undoing"
+        @click="undoMaintenance(maintenance.at, maintenance.changes.length)"
+      >{{ t('撤销这次整理') }}</button>
+      <p v-if="maintenance.undone" class="hint">{{ maintenanceNote || t('已撤销这次整理。') }}</p>
+    </details>
+    <p v-else class="hint">{{ maintenanceTitle(maintenance.at, 0) }}</p>
   </div>
 
   <div v-if="store.memories.length" class="actions">
@@ -263,5 +327,14 @@ async function forgetAll(): Promise<void> {
 
 .sub {
   margin-top: 28px;
+}
+
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+details .list {
+  margin-top: 8px;
 }
 </style>

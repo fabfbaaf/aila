@@ -39,16 +39,27 @@ public final class SyncDtos {
     public record SettingRequest(@NotNull JsonNode value) {
     }
 
+    /** 被换掉的记忆版本，与现用的正文分开同步。 */
+    public record MemoryVersion(
+            @NotBlank @Size(max = 500) String content,
+            @NotNull @Pattern(regexp = "profile|preference|event|other") String kind,
+            Instant expiresAt,
+            @NotNull Instant updatedAt,
+            @NotNull Instant replacedAt) {
+    }
+
     /** 新增或修改一条记忆（id 由客户端生成） */
     public record MemoryRequest(
             @NotBlank @Size(max = 500) String content,
             @NotNull @Pattern(regexp = "profile|preference|event|other") String kind,
             Instant expiresAt,
-            @NotNull Instant createdAt) {
+            @NotNull Instant createdAt,
+            @Size(max = 50) List<@NotNull @Valid MemoryVersion> history,
+            Instant archivedAt) {
     }
 
     public record MemoryData(UUID id, String content, String kind, Instant expiresAt, Instant createdAt,
-            Instant updatedAt, boolean deleted) {
+            Instant updatedAt, boolean deleted, JsonNode history, Instant archivedAt) {
     }
 
     public record SeqResponse(long seq) {

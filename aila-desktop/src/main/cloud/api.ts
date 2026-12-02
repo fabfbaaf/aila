@@ -123,7 +123,8 @@ export class CloudApi {
 
   putMemory(m: StoredMemory): Promise<{ seq: number }> {
     const { content, kind, expiresAt, createdAt } = m
-    return this.request('PUT', `/api/memories/${encodeURIComponent(m.id)}`, { content, kind, expiresAt: expiresAt ?? null, createdAt })
+    return this.request('PUT', `/api/memories/${encodeURIComponent(m.id)}`, { content, kind, expiresAt: expiresAt ?? null, createdAt,
+      archivedAt: m.archivedAt ?? null, history: m.history ?? [] })
   }
 
   deleteMemory(id: string): Promise<{ seq: number }> {

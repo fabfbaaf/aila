@@ -120,6 +120,8 @@ import { registerUnderstandIpc } from './understandIpc'
 import type { VoiceMenuAction, VoiceMenuState } from '../shared/voice'
 import { Account, type SecretBox } from './cloud/account'
 import { forAi, type MemoryForAi } from './cloud/keeper'
+import { MemoryMaintenance } from './cloud/maintenance'
+import type { MemoryChange } from './cloud/memories'
 import type { StoredMemory } from '../shared/cloud'
 import type { SocketLike } from './cloud/sync'
 import { createServiceKeeper, serviceLocator } from './serviceNode'
@@ -192,11 +194,11 @@ async function recoverThenPushFacts(acc: Account): Promise<void> {
   } catch {
     // 取不到就算了：照常推本地的
   }
-  pushFacts(acc.memories.list())
+  pushFacts(acc.memories.list(true))
 }
 
 function pushFacts(list: StoredMemory[]): void {
-  const body = JSON.stringify({ memories: forAi(list) })
+  const body = JSON.stringify({ memories: forAi(list, true) })
   factsPush = factsPush.then(() =>
     fetch(`${AI_URL}/memory/facts`, {
       method: 'PUT',
@@ -301,9 +303,10 @@ function memoryHandled(): IdSet {
   handledStore ??= new IdSet(join(app.getPath('userData'), 'memory-handled.json'))
   return handledStore
 }
-/** 她当场记、忘的那件事怎么撤销：撤销编号 → 反着做的操作（只在这次运行里有效，最多留 200 个） */
-const memoryUndos = new Map<string, MemoryOp>()
-function keepUndo(op: MemoryOp): string {
+/** 她当场记、忘的那件事怎么撤销：撤销编号 → 前后版本（只在这次运行里有效，最多留 200 个） */
+const memoryUndos = new Map<string, MemoryChange>()
+let memoryMaintenance: MemoryMaintenance | null = null
+function keepUndo(op: MemoryChange): string {
   const token = randomUUID()
   memoryUndos.set(token, op)
   while (memoryUndos.size > 200) memoryUndos.delete(memoryUndos.keys().next().value as string)
@@ -1009,10 +1012,19 @@ function createAccount(): Account {
       new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } }) as unknown as SocketLike,
     onStatus: (status) => broadcast('account:status', status),
     onRemote: (changes) => {
+      if (changes.removed.includes('*')) {
+        memoryMaintenance?.reset()
+        memoryUndos.clear()
+      }
       win?.webContents.send('history:remote', changes)
       mainWin?.webContents.send('history:changed')
     },
     onMemories: (list) => {
+      memoryMaintenance?.forgetMissing(list)
+      const ids = new Set(list.map((m) => m.id))
+      for (const [token, { after }] of memoryUndos) {
+        if (!ids.has(after.id)) memoryUndos.delete(token)
+      }
       broadcast('memory:changed', list)
       pushFacts(list)
     },
@@ -1192,10 +1204,9 @@ function registerIpc(): void {
   // 撤销她当场记、忘的那件事（对话页上点「撤销」）：只认主窗口；撤销过的那一步标出来
   ipcMain.handle('memory:undo', (e, token: unknown) => {
     if (!fromMainWindow(e) || typeof token !== 'string') return false
-    const op = memoryUndos.get(token)
-    if (!op || !account) return false
+    const change = memoryUndos.get(token)
+    if (!change || !account?.undoMemory(change)) return false
     memoryUndos.delete(token)
-    account.applyChatMemory(op)
     chatSteps.markUndone(token)
     mainWin?.webContents.send('history:changed')
     return true
@@ -1230,7 +1241,11 @@ function registerIpc(): void {
   )
   ipcMain.handle('account:logout', (e) => (fromMainWindow(e) ? account?.logout() : undefined))
 
-  ipcMain.handle('memory:list', () => account?.memories.list() ?? [])
+  ipcMain.handle('memory:list', (e) => account?.memories.list(fromMainWindow(e)) ?? [])
+  ipcMain.handle('memory:maintenance', (e) => (fromMainWindow(e) ? memoryMaintenance?.report() ?? null : null))
+  ipcMain.handle('memory:undo-maintenance', (e, at: unknown) =>
+    fromMainWindow(e) && typeof at === 'string' ? memoryMaintenance?.undo(at) ?? 0 : 0
+  )
   ipcMain.on('memory:delete', (e, id: string) => {
     if (!fromMainWindow(e)) return
     account?.deleteMemory(String(id))
@@ -2060,6 +2075,28 @@ app.whenReady().then(() => {
   restrictPermissions()
   applyLanguage() // 界面语言：菜单、托盘要用，先定下来
   account = createAccount() // 加密存储要在 ready 之后才能用
+  const currentAccount = account
+  memoryMaintenance = new MemoryMaintenance({
+    memories: currentAccount.memories,
+    path: join(app.getPath('userData'), 'memory-maintenance.json'),
+    idle: () => chats.size === 0 && powerMonitor.getSystemIdleTime() >= 120,
+    request: async (memories) => {
+      const res = await fetch(`${AI_URL}/memory/maintain`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ memories }),
+        signal: AbortSignal.timeout(60_000)
+      })
+      if (!res.ok) throw new Error(`AI 服务返回 ${res.status}`)
+      return ((await res.json()) as { actions?: unknown }).actions
+    },
+    onMemories: () => currentAccount.memoriesChanged(),
+    onReport: (report) => mainWin?.webContents.send('memory:maintenance-changed', report)
+  })
+  const maintenanceTimer = setInterval(() => {
+    void memoryMaintenance?.tick().catch((err: unknown) => mainLog.write(`记忆没整理完：${String(err)}`))
+  }, 60_000)
+  app.once('before-quit', () => clearInterval(maintenanceTimer))
   account.start()
   registerIpc()
   desktop = new DesktopKeeper({

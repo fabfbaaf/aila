@@ -1,6 +1,6 @@
 /**
  * 对话里她当场记住、忘掉的一件事（aila-ai 的 tools/memory.py 推来的 memory 事件）：
- * 检查好变成记忆操作，对话里显示成「记下了：……」，能撤销（反着做一遍）。
+ * 检查好变成记忆操作，对话里显示成「记下了：……」，能撤销到原来的版本。
  *
  * 主进程执行、记下撤销用的操作；渲染层只拿到显示的文字和一个撤销编号，交不进来别的操作。
  */
@@ -22,12 +22,4 @@ export function memoryLabel(op: MemoryOp, before: StoredMemory | null): string {
   if (op.op === 'add') return clip(`记下了：${op.content}`)
   if (op.op === 'update') return clip(`改了：${op.content}`)
   return clip(`忘掉了：${before?.content ?? '一件事'}`)
-}
-
-/** 撤销：反着做一遍。addedId：新加的那条的编号；before：改、删之前的那条。做不了返回 null */
-export function undoOp(op: MemoryOp, before: StoredMemory | null, addedId: string | null): MemoryOp | null {
-  if (op.op === 'add') return addedId ? { op: 'delete', id: addedId } : null
-  if (!before) return null
-  if (op.op === 'update') return { op: 'update', id: before.id, content: before.content, kind: before.kind, expiresAt: before.expiresAt ?? null }
-  return { op: 'add', content: before.content, kind: before.kind, expiresAt: before.expiresAt ?? null }
 }

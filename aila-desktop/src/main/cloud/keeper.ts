@@ -1,4 +1,4 @@
-import type { MemoryOp, StoredMemory } from '../../shared/cloud'
+import type { MemoryOp, MemoryVersion, StoredMemory } from '../../shared/cloud'
 import type { HistoryStore } from './history'
 import type { MemoryStore } from './memories'
 
@@ -9,6 +9,8 @@ export interface MemoryForAi {
   kind: string
   expiresAt: string | null
   updatedAt: string
+  archivedAt?: string | null
+  history?: MemoryVersion[]
 }
 
 export interface ExtractRequest {
@@ -44,8 +46,10 @@ export function pendingWindow<T extends { id: string }>(visible: T[], lastDone: 
   return visible.slice(from)
 }
 
-export function forAi(list: StoredMemory[]): MemoryForAi[] {
-  return list.map((m) => ({ id: m.id, content: m.content, kind: m.kind, expiresAt: m.expiresAt ?? null, updatedAt: m.updatedAt }))
+export function forAi(list: StoredMemory[], includeHistory = false): MemoryForAi[] {
+  return list.map((m) => ({ id: m.id, content: m.content, kind: m.kind, expiresAt: m.expiresAt ?? null, updatedAt: m.updatedAt,
+    ...(includeHistory && m.archivedAt ? { archivedAt: m.archivedAt } : {}),
+    ...(includeHistory && m.history?.length ? { history: m.history } : {}) }))
 }
 
 /**

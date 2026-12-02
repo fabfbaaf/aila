@@ -17,6 +17,7 @@ import type {
   SkillInfo,
   MemoryEpisode,
   MemoryKind,
+  MemoryMaintenanceView,
   StoredMemory,
   StoredMessage
 } from '../shared/cloud'
@@ -157,6 +158,10 @@ const api = {
   memoryEdit: (edit: { op: 'add' | 'update'; id?: string; content: string; kind: MemoryKind; expiresAt?: string | null }): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('memory:edit', edit),
   memoryEpisodes: (): Promise<MemoryEpisode[]> => ipcRenderer.invoke('memory:episodes'),
+  memoryMaintenance: (): Promise<MemoryMaintenanceView | null> => ipcRenderer.invoke('memory:maintenance'),
+  memoryUndoMaintenance: (at: string): Promise<number> => ipcRenderer.invoke('memory:undo-maintenance', at),
+  onMemoryMaintenanceChanged: (cb: (report: MemoryMaintenanceView | null) => void): Unsubscribe =>
+    listen('memory:maintenance-changed', cb),
   /** id 不给就是全部删 */
   memoryForgetEpisode: (id?: string): Promise<boolean> => ipcRenderer.invoke('memory:forget-episode', id),
   onMemoryChanged: (cb: (list: StoredMemory[]) => void): Unsubscribe => listen('memory:changed', cb),

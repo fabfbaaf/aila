@@ -151,11 +151,14 @@ public class SyncService {
             }
         }
         jdbc.sql("""
-                insert into memories (id, user_id, content, kind, expires_at, created_at, seq)
-                values (:id, :userId, :content, :kind, :expiresAt, :createdAt, :seq)
+                insert into memories (id, user_id, content, kind, expires_at, created_at, seq, history, archived_at)
+                values (:id, :userId, :content, :kind, :expiresAt, :createdAt, :seq, :history, :archivedAt)
                 on conflict (id) do update
                     set content = excluded.content, kind = excluded.kind, expires_at = excluded.expires_at,
-                        updated_at = now(), seq = excluded.seq
+                        updated_at = now(), seq = excluded.seq,
+                        history = case when :hasHistory then excluded.history else memories.history end,
+                        archived_at = case when :hasHistory or excluded.archived_at is not null
+                                           then excluded.archived_at else memories.archived_at end
                 """)
                 .param("id", id)
                 .param("userId", userId)
@@ -163,6 +166,9 @@ public class SyncService {
                 .param("kind", m.kind())
                 .param("expiresAt", m.expiresAt() == null ? null : utc(m.expiresAt()))
                 .param("createdAt", utc(m.createdAt()))
+                .param("history", m.history() == null ? "[]" : json.writeValueAsString(m.history()))
+                .param("hasHistory", m.history() != null)
+                .param("archivedAt", m.archivedAt() == null ? null : utc(m.archivedAt()))
                 .param("seq", seq)
                 .update();
         advance(userId, seq);
@@ -182,7 +188,7 @@ public class SyncService {
             return row[2];
         }
         long seq = base + 1;
-        jdbc.sql("update memories set deleted = true, content = '', updated_at = now(), seq = :seq where id = :id")
+        jdbc.sql("update memories set deleted = true, content = '', history = '[]', archived_at = null, updated_at = now(), seq = :seq where id = :id")
                 .param("seq", seq)
                 .param("id", id)
                 .update();
@@ -266,7 +272,7 @@ public class SyncService {
                         new SettingData(rs.getString("key"), json.readTree(rs.getString("value")), rs.getBoolean("deleted"))))
                 .list());
         all.addAll(jdbc.sql("""
-                select id, content, kind, expires_at, created_at, updated_at, deleted, seq from memories
+                select id, content, kind, expires_at, created_at, updated_at, deleted, seq, history, archived_at from memories
                 where user_id = :userId and seq > :since order by seq limit :n
                 """)
                 .param("userId", userId).param("since", since).param("n", n + 1)
@@ -290,8 +296,9 @@ public class SyncService {
                 rs.getBoolean("deleted"));
     }
 
-    private static MemoryData memory(ResultSet rs) throws SQLException {
+    private MemoryData memory(ResultSet rs) throws SQLException {
         var expires = rs.getObject("expires_at", OffsetDateTime.class);
+        var archived = rs.getObject("archived_at", OffsetDateTime.class);
         return new MemoryData(
                 rs.getObject("id", UUID.class),
                 rs.getString("content"),
@@ -299,7 +306,9 @@ public class SyncService {
                 expires == null ? null : expires.toInstant(),
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                 rs.getObject("updated_at", OffsetDateTime.class).toInstant(),
-                rs.getBoolean("deleted"));
+                rs.getBoolean("deleted"),
+                json.readTree(rs.getString("history")),
+                archived == null ? null : archived.toInstant());
     }
 
     private static OffsetDateTime utc(Instant t) {
