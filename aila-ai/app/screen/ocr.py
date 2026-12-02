@@ -23,8 +23,11 @@ class Ocr:
         self._engine = RapidOCR(**OCR_OPTIONS)
 
     def lines(self, image: np.ndarray) -> list[str]:
+        return group_lines(self.boxes(image))
+
+    def boxes(self, image: np.ndarray) -> list[Any]:
         result, _ = self._engine(image)
-        return group_lines(result or [])
+        return result or []
 
 
 def group_lines(result: list[Any]) -> list[str]:

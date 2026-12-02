@@ -326,9 +326,9 @@ function pickMention(c: Candidate | undefined): void {
   })
 }
 
-function answer(approved: boolean): void {
+function answer(approved: boolean, remember = false): void {
   const ask = live.value?.ask
-  if (ask) bridge?.chatAnswer(ask.id, approved)
+  if (ask) bridge?.chatAnswer(ask.id, approved, remember)
 }
 
 const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -504,8 +504,10 @@ onBeforeUnmount(() => {
           <div v-if="live.ask" class="ask">
             <div class="ask-head">{{ t('要我{action}吗？', { action: live.ask.action }) }}<span class="skill">{{ live.ask.skill }}</span></div>
             <pre class="ask-detail">{{ live.ask.detail }}</pre>
+            <img v-if="live.ask.image" class="ask-preview" :src="live.ask.image" :alt="t('框出目标的窗口截图')" />
             <div class="ask-btns">
               <button class="primary" @click="answer(true)">{{ t('好') }}</button>
+              <button v-if="live.ask.rememberWindow" class="ghost" @click="answer(true, true)">{{ t('这个窗口里接下来都不用问') }}</button>
               <button class="ghost" @click="answer(false)">{{ t('不要') }}</button>
             </div>
           </div>
@@ -978,6 +980,15 @@ onBeforeUnmount(() => {
   font-family: var(--ui-mono);
   font-size: 12.5px;
   color: var(--ui-muted);
+}
+
+.ask-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 300px;
+  object-fit: contain;
+  object-position: left;
+  margin-bottom: 8px;
 }
 
 .ask-btns {

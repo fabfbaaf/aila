@@ -7,6 +7,7 @@
 import asyncio
 import logging
 import os
+import sys
 import threading
 import time
 from dataclasses import replace
@@ -50,6 +51,7 @@ from .tools.code import code_skill
 from .tools.coding import coding_skill
 from .tools.tasks import desktop_jpeg, tasks_skill
 from .tools.computer import computer_skill, computer_task_skill
+from .tools.desktop import desktop_skill
 from .tools.reminders import reminder_skill
 from .tools.mcp import McpHub, load_config
 from .tools.reader import make_resolver
@@ -373,6 +375,8 @@ def get_registry() -> SkillRegistry:
         schedule_skill(lambda: get_schedules(), lambda: get_runtime().find_project("")),
         calendar_skill(lambda: get_calendar()), mail_skill(lambda c, u, d: read_mail(c, u, d), lambda: mail_ready()),
     ])
+    if sys.platform == "win32":
+        registry.add(desktop_skill(settings.data_dir / "desktop-actions.jsonl"))
     for skill in _mcp_skills:
         registry.add(skill)
     return registry

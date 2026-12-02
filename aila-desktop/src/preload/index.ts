@@ -1,7 +1,7 @@
 import type { ChatStep } from '../shared/steps'
 import type { DocumentSource, ProjectAnswer, ProjectDocuments, ProjectEvidenceQuery } from '../shared/evidence'
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
-import { AI_SERVICE_URL, type Bond, type ChatEvent, type ChatMessage, type LiveReply } from '../shared/chat'
+import { AI_SERVICE_URL, type Bond, type ChatEvent, type ChatMessage, type DesktopActionRow, type LiveReply } from '../shared/chat'
 import type { MoveTarget } from '../shared/move'
 import type { StagePhase } from '../shared/entrance'
 import type { IntroChecklistStatus, IntroCue, IntroScene } from '../shared/intro'
@@ -102,8 +102,9 @@ const api = {
   chatStart: (id: number, messages: ChatMessage[]): void => ipcRenderer.send('chat:start', id, messages),
   chatCancel: (id: number): void => ipcRenderer.send('chat:cancel', id),
   /** 回答她的确认（「好 / 不要」）；false 表示这个确认已经结束了 */
-  chatConfirm: (confirmId: string, approved: boolean): Promise<boolean> =>
-    ipcRenderer.invoke('chat:confirm', confirmId, approved),
+  chatConfirm: (confirmId: string, approved: boolean, remember?: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('chat:confirm', confirmId, approved, remember),
+  desktopActions: (): Promise<DesktopActionRow[] | null> => ipcRenderer.invoke('desktop:actions'),
   onChatEvent: (cb: (id: number, ev: ChatEvent) => void): Unsubscribe => listen('chat:event', cb),
   /** 右键菜单或全局快捷键要求打开对话框 */
   onChatOpen: (cb: () => void): Unsubscribe => listen('chat:open', cb),
@@ -197,7 +198,7 @@ const api = {
   // 主窗口的对话页：看她正在说的回复，回答她的确认，让她停下
   onChatLive: (cb: (r: LiveReply) => void): Unsubscribe => listen('chat:live', cb),
   chatLiveState: (): Promise<LiveReply | null> => ipcRenderer.invoke('chat:live-state'),
-  chatAnswer: (id: string, approved: boolean): void => ipcRenderer.send('chat:answer', id, approved),
+  chatAnswer: (id: string, approved: boolean, remember?: boolean): void => ipcRenderer.send('chat:answer', id, approved, remember),
   chatStop: (): void => ipcRenderer.send('chat:stop'),
   /** 主窗口对话页：让她把上一次的回答重说一遍 / 改一下你上一句再发 */
   chatRedo: (): void => ipcRenderer.send('chat:redo'),
@@ -206,7 +207,7 @@ const api = {
   onChatEdit: (cb: (text: string) => void): Unsubscribe => listen('chat:edit', cb),
   // 角色窗口：把回复的进度推出去；收主窗口那边的回答、停下
   chatLive: (r: LiveReply): void => ipcRenderer.send('chat:live', r),
-  onChatAnswer: (cb: (id: string, approved: boolean) => void): Unsubscribe => listen('chat:answer', cb),
+  onChatAnswer: (cb: (id: string, approved: boolean, remember?: boolean) => void): Unsubscribe => listen('chat:answer', cb),
   onChatStop: (cb: () => void): Unsubscribe => listen('chat:stop', cb),
   onChatSay: (cb: (text: string) => void): Unsubscribe => listen('chat:say', cb),
   /** 角色窗口：报告现在有没有等用户点头的代码修改 */

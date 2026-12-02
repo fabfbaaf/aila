@@ -166,8 +166,10 @@ const bubbleAsk = computed<BubbleAsk | null>(() => {
     return {
       tag: a.skill,
       detail: a.detail,
+      image: a.image,
       buttons: [
         { label: t('好'), value: 'yes', primary: true },
+        ...(a.rememberWindow ? [{ label: t('这个窗口里接下来都不用问'), value: 'remember-window' }] : []),
         { label: t('不要'), value: 'no' }
       ]
     }
@@ -360,7 +362,7 @@ function onAnswer(value: string): void {
   else if (agentAsk.value && !convAsk.value && !reminderAsk.value && !screenAsk.value) answerAgent(value)
   else if (discoveryAsk.value && !convAsk.value && !reminderAsk.value && !screenAsk.value) void answerDiscovery(value)
   else if (reminderAsk.value && !convAsk.value) answerReminder(value)
-  else if (convAsk.value) conversation.answer(value === 'yes')
+  else if (convAsk.value) conversation.answer(value === 'yes' || value === 'remember-window', value === 'remember-window')
   else answerScreen(value)
 }
 
@@ -1064,8 +1066,8 @@ onMounted(async () => {
     // 主窗口的对话页：回复的进度推过去，那边点的「好 / 不要」「停下」交回来
     conversation.onLive = (r) => bridge?.chatLive({ ...r, ask: r.ask ? { ...r.ask } : null })
     subscriptions.push(
-      bridge.onChatAnswer((id, approved) => {
-        if (convAsk.value?.id === id) conversation.answer(approved)
+      bridge.onChatAnswer((id, approved, remember) => {
+        if (convAsk.value?.id === id) conversation.answer(approved, remember)
       }),
       bridge.onChatStop(() => conversation.interrupt()),
       // 主窗口对话页：重说一遍、改一下再发（正在说的时候不理）

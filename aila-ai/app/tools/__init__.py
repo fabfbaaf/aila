@@ -30,6 +30,7 @@ Risk = Literal["read", "write", "mixed"]
 # 这次执行是不是用户确认过的。工具自己可以再查一遍（比如浏览器在执行前页面又变了）；
 # 用上下文变量而不是参数传进去，大模型没法在工具参数里伪造「已确认」
 APPROVED: ContextVar[bool] = ContextVar("aila_tool_approved", default=False)
+REMEMBER: ContextVar[bool] = ContextVar("aila_tool_remember_window", default=False)
 
 # 工具除了返回文字，还想告诉桌面端一件事（比如「工作窗口里开了个任务，打开它」）：对话循环在调用工具前设好，
 # 工具调 emit()，事件跟在工具结果后面推给桌面端
@@ -70,6 +71,7 @@ class Tool:
     detail: Callable[[dict[str, Any]], str] | None = None
     # 参数检查：返回错误说明就不执行（也不去打扰用户确认一个注定失败的操作）
     validate: Callable[[dict[str, Any]], str | None] | None = None
+    prepare_confirmation: Callable[[dict[str, Any], "Confirmation"], Awaitable["Confirmation"]] | None = None
 
     @property
     def spec(self) -> dict[str, Any]:
@@ -90,6 +92,8 @@ class Confirmation:
     skill: str
     action: str
     detail: str
+    image: str | None = None
+    remember_window: bool = False
 
 
 def format_args(args: dict[str, Any]) -> str:
@@ -148,7 +152,13 @@ class Toolbox:
         action = tool.action(args) if callable(tool.action) else tool.action
         return Confirmation(self._skill_names.get(call.name, ""), action or f"用「{tool.name}」", detail)
 
-    async def run(self, call: ToolCall, approved: bool = False) -> str:
+    async def prepare_confirmation(self, call: ToolCall, ask: Confirmation) -> Confirmation:
+        tool = self._tools[call.name]
+        if tool.prepare_confirmation is not None:
+            return await tool.prepare_confirmation(parse_args(call.arguments) or {}, ask)
+        return ask
+
+    async def run(self, call: ToolCall, approved: bool = False, remember: bool = False) -> str:
         """approved：用户已经点头了（只有对话循环在确认之后才会传 True）"""
         args = parse_args(call.arguments)
         if args is None:
@@ -164,6 +174,7 @@ class Toolbox:
             # 会改变东西的操作（打开网页、发消息、改文件……）必须用户点头
             return "这个操作需要用户确认，现在还不能直接执行。"
         token = APPROVED.set(approved)
+        memory = REMEMBER.set(approved and remember)
         try:
             return await tool.run(args)
         except ToolError as err:
@@ -173,6 +184,7 @@ class Toolbox:
             return f"工具出错了（{type(err).__name__}）。"
         finally:
             APPROVED.reset(token)
+            REMEMBER.reset(memory)
 
 
 class SkillRegistry:

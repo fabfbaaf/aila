@@ -10,15 +10,18 @@
 网址只取工具参数里的和结果里出现的 http(s) 地址，桌面端打开前再查一遍（只开公网地址）。
 """
 
+import asyncio
 import json
 import re
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from typing import Any
 
 from .confirm import Confirmations, Result
 from .llm import ChatModel, Message, ToolCall
 from .tags import Event, TagParser
-from .tools import EMIT, Toolbox
+from .desktop.session import STOPPED, TURN, DesktopTurn
+from .tools import EMIT, ToolError, Toolbox
 
 # 最多调用几轮工具；最后一轮不再提供工具，逼它根据已有信息直接回答。
 # 网页操作一步一轮（打开 → 搜索 → 点结果 → 看内容），所以给得比较宽
@@ -36,10 +39,61 @@ async def run_agent(
     extra_actions: frozenset[str] = frozenset(),
 ) -> AsyncIterator[Event]:
     """confirms 为 None 时没法问用户，要确认的工具一律不执行。extra_actions：扩展包带的动作名"""
+    if not any(spec.get("function", {}).get("name") == "desktop_read" for spec in toolbox.specs):
+        async with aclosing(_run_agent(model, messages, toolbox, confirms, extra_actions)) as stream:
+            async for event in stream:
+                yield event
+        return
+    desktop = DesktopTurn()
+    stream = _run_agent(model, messages, toolbox, confirms, extra_actions)
+    stop: asyncio.Task[None] | None = None
+    try:
+        while True:
+            # SSE 会在不同 Task 里轮流取事件，不跨 yield 保留 ContextVar token。
+            token = TURN.set(desktop)
+            try:
+                if desktop.own_input:
+                    # 也在等模型和确认时看停止信号；鼠标或 Esc 可终止整轮。
+                    if stop is None:
+                        stop = asyncio.create_task(desktop.wait_stop())
+                    request = asyncio.create_task(anext(stream))
+                    try:
+                        await asyncio.wait((request, stop), return_when=asyncio.FIRST_COMPLETED)
+                        if stop.done():
+                            event = {"type": "text", "text": STOPPED, "spoken": False}
+                        else:
+                            event = request.result()
+                    finally:
+                        if not request.done():
+                            request.cancel()
+                        await asyncio.gather(request, return_exceptions=True)
+                else:
+                    event = await anext(stream)
+            except StopAsyncIteration:
+                return
+            finally:
+                TURN.reset(token)
+            if desktop.stopped:
+                yield {"type": "text", "text": STOPPED, "spoken": False}
+                return
+            yield event
+    finally:
+        if stop is not None:
+            stop.cancel()
+            await asyncio.gather(stop, return_exceptions=True)
+        try:
+            await stream.aclose()
+        finally:
+            await desktop.close()
+
+
+async def _run_agent(model: ChatModel, messages: list[Message], toolbox: Toolbox, confirms: Confirmations | None,
+                     extra_actions: frozenset[str]) -> AsyncIterator[Event]:
     # 只往后追加，不改前面的（旧网页快照也原样留着）：每一轮发给大模型的前缀和上一轮一样，能命中缓存。
     # 一次回复最多 MAX_TOOL_ROUNDS 轮，留着旧快照多出来的那点长度，按缓存价算比改写后整段重算便宜
     convo = list(messages)
     parser = TagParser(extra_actions)
+    desktop = TURN.get()
 
     def add_result(call: ToolCall, content: str) -> None:
         convo.append({"role": "tool", "tool_call_id": call.id, "content": content})
@@ -65,12 +119,26 @@ async def run_agent(
 
         convo.append(_assistant_tool_message(text, calls))
         for call in calls:
+            if desktop and await desktop.stopped_now():
+                yield {"type": "text", "text": STOPPED, "spoken": False}
+                return
             approved = False
+            remember = False
             ask = toolbox.confirmation(call) if confirms is not None else None
             if ask is not None and confirms is not None:
+                try:
+                    ask = await toolbox.prepare_confirmation(call, ask)
+                except ToolError as err:
+                    add_result(call, str(err))
+                    continue
                 pending = confirms.open()
                 try:
-                    yield {"type": "confirm", "id": pending.id, "skill": ask.skill, "action": ask.action, "detail": ask.detail}
+                    event = {"type": "confirm", "id": pending.id, "skill": ask.skill, "action": ask.action, "detail": ask.detail}
+                    if ask.image:
+                        event["image"] = ask.image
+                    if ask.remember_window:
+                        event["rememberWindow"] = True
+                    yield event  # type: ignore[misc]
                     result = await confirms.wait(pending)
                 finally:
                     confirms.close(pending)  # 回复被取消时也要清掉
@@ -79,14 +147,18 @@ async def run_agent(
                     convo.append({"role": "tool", "tool_call_id": call.id, "content": NOT_DONE[result]})
                     continue
                 approved = True
+                remember = ask.remember_window and pending.remember
             yield {"type": "status", "text": toolbox.status(call)}
             side: list[dict[str, Any]] = []
             token = EMIT.set(side.append)
             try:
-                result = await toolbox.run(call, approved)
+                result = await toolbox.run(call, approved, remember=True) if remember else await toolbox.run(call, approved)
             finally:
                 EMIT.reset(token)
             add_result(call, result)
+            if desktop and desktop.stopped:
+                yield {"type": "text", "text": STOPPED, "spoken": False}
+                return
             yield step_event(call.name, toolbox.status(call), call.arguments, result)
             for event in side:  # 工具想告诉桌面端的事（比如打开工作窗口）
                 yield event  # type: ignore[misc]

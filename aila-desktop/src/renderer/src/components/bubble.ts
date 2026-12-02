@@ -4,6 +4,7 @@ export interface BubbleAsk {
   detail: string
   /** 小字说明，比如「同意后把附近 12 行发给大模型」 */
   note?: string
+  image?: string
   buttons: { label: string; value: string; primary?: boolean }[]
 }
 
