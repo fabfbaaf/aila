@@ -18,7 +18,7 @@ from ..agent import run_agent
 from ..confirm import Confirmations
 from ..extension_extras import motions_prompt
 from ..deps import get_confirmations, get_embedder, get_memory_store, get_model, get_registry, status
-from ..llm import ChatModel, Message, classify_error
+from ..llm import ChatModel, ImageToolResult, Message, classify_error
 from ..memory import Memory, Turn
 from ..memory.extract import extract_turn
 from ..discoveries import Discoveries, mock_topics
@@ -207,7 +207,8 @@ async def chat(
     s = deps.settings
     # 只把浏览器状态放进这一轮的背景，固定的系统提示词继续命中前缀缓存。
     off_record = req.messages[-1].private
-    toolbox = await asyncio.to_thread(registry.toolbox, {**req.skills, "memory": False} if off_record else req.skills)
+    skill_flags = {**req.skills, "memory": False} if off_record else req.skills
+    toolbox = await asyncio.to_thread(registry.toolbox, skill_flags)
     context = await memory_context(req, embedder, store, await asyncio.to_thread(herself_note))
     if "browser_read" in toolbox.names and deps.get_browser().is_open:
         context += "\n内置浏览器已打开。继续在网页上操作时先用 browser_read 读取当前标签页。"
@@ -236,7 +237,14 @@ async def chat(
 
     async def events() -> AsyncIterator[str]:
         try:
-            async for event in run_agent(brain, messages, toolbox, confirms, frozenset(m.name for m in motions)):
+            chat_tools = toolbox
+            if "desktop_read" in toolbox.names:
+                if native_brain and native_brain.image_input is None:
+                    await native_brain.models()  # 先握手，再发布工具列表
+                capable = native_brain.image_input is True if native_brain else False
+                if chat_accepts_images(s, agent_image_input=capable):
+                    chat_tools = await asyncio.to_thread(registry.toolbox, skill_flags, vision=True)
+            async for event in run_agent(brain, messages, chat_tools, confirms, frozenset(m.name for m in motions)):
                 yield sse(event)
             yield sse({"type": "done"})
         except (BrainError, LocalAgentError) as err:  # 本机 Agent 没登录、额度用完、断开了：原话告诉你
@@ -480,6 +488,11 @@ async def chat_bridge(request: Request) -> Response:
         return ok({"tools": brain.specs})
     if method == "tools/call":
         args = params.get("arguments") or {}
-        text = await brain.tool_call(str(params.get("name", "")), args if isinstance(args, dict) else {})
-        return ok({"content": [{"type": "text", "text": text}], "isError": False})
+        result = await brain.tool_call(str(params.get("name", "")), args if isinstance(args, dict) else {})
+        if isinstance(result, ImageToolResult):
+            header, _, data = result.image.partition(",")
+            return ok({"content": [{"type": "text", "text": result.text},
+                                   {"type": "image", "data": data, "mimeType": header[5:].removesuffix(";base64")}],
+                       "isError": False})
+        return ok({"content": [{"type": "text", "text": result}], "isError": False})
     return JSONResponse({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"unknown method {method}"}})

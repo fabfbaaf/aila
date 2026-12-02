@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ..screen.detect import redact
+from .images import Point, Rect, Screenshot, mark_points, render
 from .windows import DesktopUnavailable, WindowsDesktop
 
 PROTECTED = re.compile(
@@ -32,6 +33,7 @@ RISKY = re.compile(r"delete|remove|reset|publish|post|send|save|apply|confirm|ac
 ACTIONABLE = {"Button", "Hyperlink", "MenuItem", "CheckBox", "ComboBox", "Edit", "Document", "RadioButton",
               "ListItem", "TabItem", "TreeItem", "Slider", "ScrollBar", "Spinner"}
 ACTIONS = {"click": "点击", "type": "输入文字", "key": "按键", "scroll": "滚动", "open": "打开应用"}
+ACTIONS.update(click_at="点击截图坐标", drag="按截图坐标拖动")
 STOPPED = "电脑操作已停下，这一轮不会再操作。"
 NOTICE = "艾拉在操作电脑，按 Esc 或者动一下鼠标停下"
 LIMIT = 80
@@ -69,7 +71,7 @@ def image_bytes(encoded: str) -> bytes:
     return base64.b64decode(encoded, validate=True)
 
 
-def preview(image: bytes, window: dict[str, Any], element: dict[str, Any] | None) -> str:
+def preview(image: bytes, window: dict[str, Any], element: dict[str, Any] | None, points: tuple[Point, ...] = ()) -> str:
     """给确认窗口画框，仅返回给本地界面。"""
     from PIL import Image, ImageDraw
 
@@ -84,6 +86,8 @@ def preview(image: bytes, window: dict[str, Any], element: dict[str, Any] | None
     draw = ImageDraw.Draw(shot)
     draw.rectangle(rect, outline="black", width=8)
     draw.rectangle(rect, outline="#ffda49", width=4)
+    if points:
+        mark_points(shot, tuple(window["rect"]), points)
     shot.thumbnail((900, 700))
     result = io.BytesIO()
     shot.save(result, "JPEG", quality=75)
@@ -152,6 +156,7 @@ class Action:
     window: dict[str, Any] | None = None
     element: dict[str, Any] | None = None
     app: dict[str, str] | None = None
+    points: tuple[Point, ...] = ()
 
     def allows_window_grant(self) -> bool:
         if self.mode == "key":
@@ -173,6 +178,8 @@ class Action:
             lines.append(f"按键：{self.options['keys']}")
         if self.mode == "scroll":
             lines.append("向上滚动" if self.options["direction"] == "up" else "向下滚动")
+        if self.points:
+            lines.append("屏幕坐标：" + " → ".join(str(point) for point in self.points))
         return "\n".join(lines)
 
 
@@ -183,11 +190,13 @@ class DesktopTurn:
     def __init__(self, backend: WindowsDesktop | None = None) -> None:
         self.backend = backend or WindowsDesktop()
         self.window: dict[str, Any] | None = None
+        self.frame: Screenshot | None = None
+        self.frame_windows: list[dict[str, Any]] = []
         self.windows: list[dict[str, Any]] = []
         self.items: list[dict[str, Any]] = []
         self.apps: list[dict[str, str]] = []
         self.granted: tuple[Any, ...] | None = None
-        self.prepared: Action | None = None
+        self.prepared: tuple[Action, dict[str, Any]] | None = None
         self.stopped = False
         self.armed = False
         self.own_input = False
@@ -216,6 +225,7 @@ class DesktopTurn:
         return "打开的窗口：\n" + ("\n".join(window_rows) or "没有可操作的窗口。")
 
     async def read(self, target: object = None) -> str:
+        self.frame = None
         if target is None:
             return await self.list_windows()
         if not self.windows or not isinstance(target, int):
@@ -259,6 +269,77 @@ class DesktopTurn:
                 for n, item in enumerate(items, 1)]
         return f"窗口：{safe_label(window['title'])}\n{UNTRUSTED_NOTE}\n" + ("\n".join(rows) or "没有可识别的控件。")
 
+    async def screenshot(self, target: object) -> tuple[str, str]:
+        from ..tools import UNTRUSTED_NOTE
+
+        self.frame, self.frame_windows = None, []
+        if isinstance(target, str) and target.strip().casefold() == "screen":
+            self.window, self.items, self.granted = None, [], None
+            picture = await self.call("screen_shot")
+            raw = image_bytes(picture["image"])
+            bounds = tuple(picture["rect"])
+            windows, blocked = await self.screen_windows(picture["before"], picture["after"])
+            elements = "整屏截图。需要按编号操作时，先用 desktop_read 查看窗口。"
+        else:
+            if target is None:
+                window = self.window or await self.call("foreground")
+                if not window:
+                    raise DesktopUnavailable("先用 desktop_read 选一个可操作的窗口。")
+                elements = await self.snapshot(window)
+            else:
+                elements = await self.read(target)
+                window = self.window
+            assert window is not None
+            raw = image_bytes(await self.call("shot", window=window))
+            bounds = tuple(window["rect"])
+            windows, blocked = [window], ()
+        frame, jpeg = await asyncio.to_thread(render, raw, bounds, blocked)
+        self.frame, self.frame_windows = frame, windows
+        width, height = frame.size
+        return (f"{UNTRUSTED_NOTE}\n截图尺寸 {width}×{height}。不能按编号时，使用本图左上角为原点的像素坐标。\n{elements}", jpeg)
+
+    async def screen_windows(self, before: list[dict[str, Any]], after: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], tuple[Rect, ...]]:
+        """只允许截图前后可核实、能读到是否有敏感输入的窗口接受坐标动作。"""
+        def key(window: dict[str, Any]) -> tuple[Any, ...]:
+            return (*window_identity(window), *window["rect"])
+
+        if {key(win) for win in before} != {key(win) for win in after}:
+            raise DesktopUnavailable("截图过程中桌面上的窗口发生变化，重新截图再试。")
+        windows, masked = [], []
+        for win in before:
+            blocked = not win["title"] or not win["started"] or protected_window(win["process"], win["title"])
+            if not blocked:
+                try:
+                    blocked = contains_sensitive_input(await self.call("read", window=win))
+                except DesktopUnavailable:
+                    if self.stopped:
+                        raise
+                    blocked = True
+            if blocked:
+                masked.append(tuple(win["rect"]))
+            else:
+                windows.append(win)
+        return windows, tuple(masked)
+
+    async def coordinate_action(self, mode: str, args: dict[str, Any]) -> Action:
+        if self.frame is None:
+            raise DesktopUnavailable("先用 desktop_screenshot 获取当前界面。")
+        candidates = [args] if mode == "click_at" else [args.get("from"), args.get("to")]
+        if not all(isinstance(point, dict) for point in candidates):
+            raise DesktopUnavailable("请使用最新截图上的像素坐标。")
+        points = tuple(self.frame.resolve(point.get("x"), point.get("y")) for point in candidates)
+        if len(points) == 2 and points[0] == points[1]:
+            raise DesktopUnavailable("拖动的起点和终点必须不同。")
+        targets = [await self.call("at", x=x, y=y) for x, y in points]
+        window = targets[0]
+        if not window or window not in self.frame_windows or any(target != window for target in targets):
+            raise DesktopUnavailable("目标窗口不在这张截图里，或拖动跨过了不同的窗口。重新截图再试。")
+        x, y = points[0]
+        options = {"x": x, "y": y}
+        if len(points) == 2:
+            options.update(end_x=points[1][0], end_y=points[1][1])
+        return Action(mode, options, window, points=points)
+
     async def application(self, name: object) -> Action:
         if not isinstance(name, str) or not name.strip() or len(name) > 100:
             raise DesktopUnavailable("用开始菜单里的程序名打开应用。")
@@ -274,6 +355,8 @@ class DesktopTurn:
     async def action(self, mode: str, args: dict[str, Any]) -> Action:
         if mode == "open":
             return await self.application(args.get("app"))
+        if mode in ("click_at", "drag"):
+            return await self.coordinate_action(mode, args)
         window = self.window
         if window is None:
             raise DesktopUnavailable("先用 desktop_read 看清目标窗口。")
@@ -306,7 +389,7 @@ class DesktopTurn:
 
     def needs_confirmation(self, mode: str, args: dict[str, Any]) -> bool:
         window = self.window
-        if mode == "open" or window is None or self.granted != window_identity(window) or not self.armed:
+        if mode in ("open", "click_at", "drag") or window is None or self.granted != window_identity(window) or not self.armed:
             return True
         try:
             return not self.window_action(mode, args, window).allows_window_grant()
@@ -314,6 +397,7 @@ class DesktopTurn:
             return True
 
     async def prepare(self, mode: str, args: dict[str, Any]) -> tuple[Action, str | None]:
+        self.prepared = None
         action = await self.action(mode, args)
         if self.armed:
             # 真正等待卡片时可以移动鼠标回答，已停的状态不会被恢复。
@@ -330,8 +414,8 @@ class DesktopTurn:
             if action.element is not None and action.element["kind"] == "OCR":
                 if action.element not in await asyncio.to_thread(ocr_elements, shot, action.window["rect"]):
                     raise DesktopUnavailable("屏幕文字已变，重新查看窗口。")
-            image = await asyncio.to_thread(preview, shot, action.window, action.element)
-        self.prepared = action
+            image = await asyncio.to_thread(preview, shot, action.window, action.element, action.points)
+        self.prepared = (action, args)
         return action, image
 
     async def stopped_now(self) -> bool:
@@ -349,11 +433,15 @@ class DesktopTurn:
             await asyncio.sleep(0.12)
 
     async def execute(self, mode: str, args: dict[str, Any], remember: bool, audit: Path) -> str:
-        action, self.prepared = self.prepared, None
+        prepared, self.prepared = self.prepared, None
+        action = prepared[0] if prepared and prepared[0].mode == mode and prepared[1] == args else None
         if await self.stopped_now():
             raise DesktopUnavailable(STOPPED)
         if action is None:
+            if mode in ("click_at", "drag"):
+                raise DesktopUnavailable("坐标操作必须先生成确认截图。")
             action = await self.action(mode, args)
+        self.frame = None
         if not self.own_input:
             if _INPUT.locked():
                 raise DesktopUnavailable("另一轮对话正在操作电脑。")
@@ -365,7 +453,7 @@ class DesktopTurn:
         record = {"at": datetime.now().astimezone().isoformat(timespec="seconds"), "action": ACTIONS[mode],
                   "app": safe_label((action.app or {}).get("Name") if action.app else (action.window or {}).get("process")),
                   "window": safe_label((action.window or {}).get("title")),
-                  "element": safe_label((action.element or {}).get("name"))}
+                  "element": safe_label(" → ".join(str(point) for point in action.points) or (action.element or {}).get("name"))}
         audit.parent.mkdir(parents=True, exist_ok=True)
         with audit.open("a", encoding="utf-8") as log:
             log.write(json.dumps(record, ensure_ascii=False) + "\n")

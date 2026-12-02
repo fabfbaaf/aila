@@ -27,6 +27,7 @@ public static class AilaDesktop {
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rectangle);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr window, StringBuilder text, int max);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
@@ -131,30 +132,62 @@ public static class AilaDesktop {
             new [] { Keyboard(17, 0, 0), Keyboard(key, 0, 0), Keyboard(key, 0, 2), Keyboard(17, 0, 2) } :
             new [] { Keyboard(key, 0, 0), Keyboard(key, 0, 2) });
     }
-    public static bool Click(IntPtr window, int x, int y) {
-        if (GetAncestor(WindowFromPoint(new Point { X = x, Y = y }), 2) != window) return false;
+    public static IntPtr At(int x, int y) {
+        return GetAncestor(WindowFromPoint(new Point { X = x, Y = y }), 2);
+    }
+    static Input Move(int x, int y) {
         var screen = SystemInformation.VirtualScreen;
         var point = new Mouse { X = (int)(((long)(x - screen.Left) * 65536 + 32768) / screen.Width),
                                 Y = (int)(((long)(y - screen.Top) * 65536 + 32768) / screen.Height), Flags = 0xc001 };
-        return Send(window, new [] { new Input { Data = new InputData { Mouse = point } },
-            new Input { Data = new InputData { Mouse = new Mouse { Flags = 2 } } },
-            new Input { Data = new InputData { Mouse = new Mouse { Flags = 4 } } } });
+        return new Input { Data = new InputData { Mouse = point } };
+    }
+    static Input Button(uint flags) {
+        return new Input { Data = new InputData { Mouse = new Mouse { Flags = flags } } };
+    }
+    public static bool Click(IntPtr window, int x, int y) {
+        return At(x, y) == window && Send(window, new [] { Move(x, y), Button(2), Button(4) });
+    }
+    public static bool Drag(IntPtr window, int x1, int y1, int x2, int y2) {
+        int distance = Math.Max(Math.Abs(x2 - x1), Math.Abs(y2 - y1));
+        if (distance == 0) return false;
+        for (int i = 0; i <= distance; i++) {
+            if (!CanAct || At(x1 + (x2 - x1) * i / distance, y1 + (y2 - y1) * i / distance) != window) return false;
+        }
+        if (!Send(window, new [] { Move(x1, y1), Button(2) })) return false;
+        try {
+            for (int step = 1; step <= 16; step++) {
+                int x = x1 + (x2 - x1) * step / 16, y = y1 + (y2 - y1) * step / 16;
+                if (At(x, y) != window || !Send(window, new [] { Move(x, y) })) return false;
+                Thread.Sleep(14);
+            }
+            return CanAct;
+        } finally {
+            // 停止时也释放已经按下的按钮，停止后不再移动鼠标。
+            SendInput(1, new [] { Button(4) }, Marshal.SizeOf(typeof(Input)));
+        }
     }
 }
 '@
 
 try { [void][AilaDesktop]::SetProcessDpiAwarenessContext([IntPtr](-4)) } catch {}
 
-function WindowInfo([IntPtr]$window) {
+function WindowInfo([IntPtr]$window, [switch]$Mask) {
     if (-not [AilaDesktop]::IsWindowVisible($window) -or [AilaDesktop]::IsIconic($window)) { return }
     $caption = New-Object System.Text.StringBuilder 512
-    if ([AilaDesktop]::GetWindowText($window, $caption, $caption.Capacity) -le 0) { return }
+    if ([AilaDesktop]::GetWindowText($window, $caption, $caption.Capacity) -le 0 -and -not $Mask) { return }
     $owner = [uint32]0
     [void][AilaDesktop]::GetWindowThreadProcessId($window, [ref]$owner)
     $rect = New-Object 'AilaDesktop+Rect'
     if (-not [AilaDesktop]::GetWindowRect($window, [ref]$rect)) { return }
-    try { $process = [Diagnostics.Process]::GetProcessById($owner); $path = $process.MainModule.FileName; $started = $process.StartTime.ToFileTimeUtc().ToString() } catch { return }
-    if (-not $path -or $rect.Right - $rect.Left -lt 80 -or $rect.Bottom - $rect.Top -lt 60) { return }
+    $path = ''; $started = ''
+    try { $process = [Diagnostics.Process]::GetProcessById($owner); $path = $process.MainModule.FileName; $started = $process.StartTime.ToFileTimeUtc().ToString() } catch { if (-not $Mask) { return } }
+    if ($Mask -and [IO.Path]::GetFileName($path) -ieq 'explorer.exe') {
+        $className = New-Object System.Text.StringBuilder 128
+        [void][AilaDesktop]::GetClassName($window, $className, $className.Capacity)
+        if ($className.ToString() -in @('Progman', 'WorkerW')) { return }
+    }
+    if ($rect.Right -le $rect.Left -or $rect.Bottom -le $rect.Top) { return }
+    if (-not $Mask -and (-not $path -or $rect.Right - $rect.Left -lt 80 -or $rect.Bottom - $rect.Top -lt 60)) { return }
     return @{ hwnd = $window.ToInt64().ToString(); process = [IO.Path]::GetFileName($path); pid = $owner; started = $started;
               title = $caption.ToString(); rect = @($rect.Left, $rect.Top, $rect.Right, $rect.Bottom) }
 }
@@ -167,13 +200,14 @@ function SameWindow($requested) {
     return $win
 }
 
-function DesktopWindows {
+function DesktopWindows([switch]$Mask) {
     $items = New-Object System.Collections.Generic.List[object]
     [void][AilaDesktop]::EnumWindows({ param($window,$unused)
-        $win = WindowInfo $window
+        $win = WindowInfo $window -Mask:$Mask
         if ($win) { $items.Add($win) }
-        return $items.Count -lt 160
+        return $items.Count -lt $(if ($Mask) { 512 } else { 160 })
     }, [IntPtr]::Zero)
+    if ($Mask -and $items.Count -ge 512) { throw 'changed' }
     return ,$items.ToArray()
 }
 
@@ -232,6 +266,25 @@ function Shot($win) {
     } finally { $bitmap.Dispose() }
 }
 
+function ScreenShot {
+    $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    if ($screen.Width -lt 1 -or $screen.Height -lt 1 -or [long]$screen.Width * $screen.Height -gt 16000000) { throw 'changed' }
+    $before = DesktopWindows -Mask
+    $bitmap = New-Object Drawing.Bitmap($screen.Width,$screen.Height,[Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    try {
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        try { $graphics.CopyFromScreen($screen.Location, [Drawing.Point]::Empty, $screen.Size) }
+        finally { $graphics.Dispose() }
+        $after = DesktopWindows -Mask
+        $stream = New-Object IO.MemoryStream
+        try {
+            $bitmap.Save($stream, [Drawing.Imaging.ImageFormat]::Png)
+            return @{ image = [Convert]::ToBase64String($stream.ToArray()); before = $before; after = $after;
+                      rect = @($screen.Left,$screen.Top,$screen.Right,$screen.Bottom) }
+        } finally { $stream.Dispose() }
+    } finally { $bitmap.Dispose() }
+}
+
 function Apps {
     return ,@(Get-StartApps | Where-Object { $_.AppID -match '^[a-zA-Z0-9_.!{} -]{1,250}$' } |
         Sort-Object Name,AppID -Unique | Select-Object -First 300 Name,AppID)
@@ -250,9 +303,13 @@ function Act($r, $window) {
         if (-not [AilaDesktop]::Press($window,[ushort]$r.key,[bool]$r.control)) { throw 'changed' }
         return
     }
-    if ($r.mode -eq 'ocr') {
+    if ($r.mode -in @('ocr', 'click_at', 'drag')) {
         if (-not [AilaDesktop]::Focus($window)) { throw 'changed' }
         [void](SameWindow $r.window)
+        if ($r.mode -eq 'drag') {
+            if (-not [AilaDesktop]::Drag($window,[int]$r.x,[int]$r.y,[int]$r.end_x,[int]$r.end_y)) { throw 'changed' }
+            return
+        }
         if (-not [AilaDesktop]::Click($window,[int]$r.x,[int]$r.y)) { throw 'changed' }
         return
     }
@@ -314,12 +371,15 @@ function Request($r) {
     if ([AilaDesktop]::Stopped -and $r.op -ne 'pause') { throw 'stopped' }
     switch ($r.op) {
         'windows' { return ,(DesktopWindows) }
+        'foreground' { return WindowInfo ([AilaDesktop]::GetForegroundWindow()) }
+        'at' { return WindowInfo ([AilaDesktop]::At([int]$r.x,[int]$r.y)) }
         'apps' { return ,(Apps) }
         'pause' { [AilaDesktop]::Pause(); return $null }
         'watch' { if (-not [AilaDesktop]::Watch([string]$r.notice)) { throw 'stopped' }; return $null }
         'status' { return $null }
         'read' { [void](SameWindow $r.window); return ,(Walk ([IntPtr]([long]$r.window.hwnd)) '') }
         'shot' { return Shot (SameWindow $r.window) }
+        'screen_shot' { return ScreenShot }
         'act' { [void](SameWindow $r.window); Act $r ([IntPtr]([long]$r.window.hwnd)); return $null }
         'launch' {
             $registered = @((Apps) | Where-Object { $_.AppID -ceq $r.app.AppID -and $_.Name -ceq $r.app.Name })

@@ -18,7 +18,7 @@ from contextlib import aclosing
 from typing import Any
 
 from .confirm import Confirmations, Result
-from .llm import ChatModel, Message, ToolCall
+from .llm import ChatModel, ImageToolResult, Message, ToolCall
 from .tags import Event, TagParser
 from .desktop.session import STOPPED, TURN, DesktopTurn
 from .tools import EMIT, ToolError, Toolbox
@@ -95,8 +95,13 @@ async def _run_agent(model: ChatModel, messages: list[Message], toolbox: Toolbox
     parser = TagParser(extra_actions)
     desktop = TURN.get()
 
-    def add_result(call: ToolCall, content: str) -> None:
-        convo.append({"role": "tool", "tool_call_id": call.id, "content": content})
+    def add_result(call: ToolCall, content: str | ImageToolResult) -> str:
+        text = content.text if isinstance(content, ImageToolResult) else content
+        message: Message = {"role": "tool", "tool_call_id": call.id, "content": text}
+        if isinstance(content, ImageToolResult):
+            message["aila_image"] = content.image
+        convo.append(message)
+        return text
 
     for round_no in range(MAX_TOOL_ROUNDS + 1):
         tools = toolbox.specs if round_no < MAX_TOOL_ROUNDS else None
@@ -155,7 +160,7 @@ async def _run_agent(model: ChatModel, messages: list[Message], toolbox: Toolbox
                 result = await toolbox.run(call, approved, remember=True) if remember else await toolbox.run(call, approved)
             finally:
                 EMIT.reset(token)
-            add_result(call, result)
+            result = add_result(call, result)
             if desktop and desktop.stopped:
                 yield {"type": "text", "text": STOPPED, "spoken": False}
                 return

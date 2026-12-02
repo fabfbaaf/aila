@@ -28,7 +28,7 @@ from typing import Any, AsyncIterator, Callable
 import acp
 from acp import schema
 
-from .llm import Message, ToolCall
+from .llm import ImageToolResult, Message, ToolCall
 from .runtime.external import _deferred, _options_of
 from .runtime.localagents import ENGINES, AdapterMissing, install_adapters, launch
 
@@ -107,7 +107,7 @@ class AgentBrain:
         self._specs: list[dict[str, Any]] = []  # 这次给它的艾拉的工具（MCP 格式）
         self._queue: asyncio.Queue[Any] | None = None
         self._turn: asyncio.Future[Any] | None = None
-        self._pending: dict[str, asyncio.Future[str]] = {}
+        self._pending: dict[str, asyncio.Future[str | ImageToolResult]] = {}
         self._titles: dict[str, str] = {}  # 它的工具调用编号 → 名字（批准请求里可能不带名字）
         self._n = 0
         self._lock = asyncio.Lock()
@@ -123,7 +123,9 @@ class AgentBrain:
             for m in waiting:  # 上次停在工具上：run_agent 执行完了，结果交回给它
                 fut = self._pending.pop(str(m["tool_call_id"]))
                 if not fut.done():
-                    fut.set_result(str(m.get("content", "")))
+                    text = str(m.get("content", ""))
+                    image = m.get("aila_image")
+                    fut.set_result(ImageToolResult(text, image) if self.image_input and isinstance(image, str) else text)
         else:
             await self._start(messages, tools or [])
         try:
@@ -331,7 +333,7 @@ class AgentBrain:
             return schema.RequestPermissionResponse(outcome=schema.DeniedOutcome(outcome="cancelled"))
         return schema.RequestPermissionResponse(outcome=schema.AllowedOutcome(option_id=option.option_id, outcome="selected"))
 
-    async def tool_call(self, name: str, args: dict[str, Any]) -> str:
+    async def tool_call(self, name: str, args: dict[str, Any]) -> str | ImageToolResult:
         """它通过 MCP 调艾拉的工具：交给 run_agent（确认、执行），等结果"""
         if self._queue is None or self._turn is None or self._turn.done():
             return "现在不在对话里，这个工具没有执行。"
@@ -340,7 +342,7 @@ class AgentBrain:
         self._spoke = True  # 用了艾拉的工具也算有交代
         self._n += 1
         call_id = f"brain-{self._n}"
-        fut: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        fut: asyncio.Future[str | ImageToolResult] = asyncio.get_running_loop().create_future()
         self._pending[call_id] = fut
         self._queue.put_nowait(ToolCall(call_id, name, json.dumps(args, ensure_ascii=False)))
         try:

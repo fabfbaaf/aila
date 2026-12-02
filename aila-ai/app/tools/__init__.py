@@ -10,7 +10,7 @@
 确认时给用户看的内容（要做什么、具体参数）由代码从工具参数生成，不用大模型自己的描述：
 大模型可能被网页里的话带偏，嘴上说「打开官网」，实际参数是另一个地址。
 
-所有工具返回的都是文字：出错也返回一句话，让她能告诉用户发生了什么，而不是整次回复失败。
+工具结果有文字，截图工具还可以附图。出错时返回一句话，让她能告诉用户发生了什么。
 """
 
 import json
@@ -20,7 +20,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from ..llm import ToolCall
+from ..llm import ImageToolResult, ToolCall
 
 log = logging.getLogger("aila.tools")
 
@@ -60,7 +60,7 @@ class Tool:
     name: str
     description: str
     parameters: dict[str, Any]
-    run: Callable[[dict[str, Any]], Awaitable[str]]
+    run: Callable[[dict[str, Any]], Awaitable[str | ImageToolResult]]
     # 桌面端气泡里显示的进度，比如「正在搜索「xxx」」
     status: Callable[[dict[str, Any]], str] = lambda _: "正在处理"
     risk: Risk = "read"
@@ -72,6 +72,7 @@ class Tool:
     # 参数检查：返回错误说明就不执行（也不去打扰用户确认一个注定失败的操作）
     validate: Callable[[dict[str, Any]], str | None] | None = None
     prepare_confirmation: Callable[[dict[str, Any], "Confirmation"], Awaitable["Confirmation"]] | None = None
+    requires_vision: bool = False
 
     @property
     def spec(self) -> dict[str, Any]:
@@ -158,7 +159,7 @@ class Toolbox:
             return await tool.prepare_confirmation(parse_args(call.arguments) or {}, ask)
         return ask
 
-    async def run(self, call: ToolCall, approved: bool = False, remember: bool = False) -> str:
+    async def run(self, call: ToolCall, approved: bool = False, remember: bool = False) -> str | ImageToolResult:
         """approved：用户已经点头了（只有对话循环在确认之后才会传 True）"""
         args = parse_args(call.arguments)
         if args is None:
@@ -204,15 +205,17 @@ class SkillRegistry:
         overrides = overrides or {}
         return {s.id for s in self._skills.values() if overrides.get(s.id, s.default_enabled)}
 
-    def toolbox(self, overrides: dict[str, bool] | None = None) -> Toolbox:
+    def toolbox(self, overrides: dict[str, bool] | None = None, *, vision: bool = False) -> Toolbox:
         on = self.enabled(overrides)
         tools: list[Tool] = []
         blocked: set[str] = set()
         for s in self._skills.values():
-            if s.id in on and s.available():
-                tools.extend(s.tools)
-            else:
-                blocked.update(t.name for t in s.tools)
+            enabled = s.id in on and s.available()
+            for tool in s.tools:
+                if enabled and (vision or not tool.requires_vision):
+                    tools.append(tool)
+                else:
+                    blocked.add(tool.name)
         return Toolbox(tools, blocked, {t.name: s.name for s in self._skills.values() for t in s.tools})
 
     def describe(self, overrides: dict[str, bool] | None = None) -> list[dict[str, Any]]:
