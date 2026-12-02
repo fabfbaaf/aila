@@ -2,27 +2,13 @@
 
 ## 待做（Codex）
 
-分三条线，线和线之间互不依赖，可以各开一个分支并行做。很多任务都会改 `shared/locales/` 的英文词条和系统提示词（`aila-ai/app/persona.py`），合并时两边都留；系统提示词只加不改，攒在一次提交里（前缀缓存）。
+- [20 看截图点（能看图的模型）](20-computer-vision.md)：18 和 19 都合并了，可以开始。先看 [18 的结果](18-vision-models-result.md)（怎么认出能看图的模型、图怎么带进消息）和 [19 的结果](19-computer-elements-result.md)（确认截图、碰不得的窗口、Esc 停下都在哪里接）。
 
-**长期记忆**（参考 Claude 的记忆：当场记、看得见、能撤销，过时的留历史，能翻以前的对话）
-
-- [16 记忆留历史、定期整理](16-memory-history.md)：15 已经做完，可以开始（先看 [15 的结果](15-remember-in-chat-result.md)：记忆操作、撤销、`main/offRecord.ts` 怎么接的）
-- [17 翻以前的对话](17-chat-search.md)：聊天记录建索引、`search_chats` 工具。「这段不记」时说的话在 `main/offRecord.ts` 里有编号，索引要跳过
-
-**对话里直接操作电脑**
-
-- [18 能看图的模型就把图给它看](18-vision-models.md)：消息带图、认出哪个模型能看图
-- [19 按界面元素点（什么模型都能用）](19-computer-elements.md)：UI Automation + OCR 兜底，确认带截图、碰不得的窗口、Esc 停下；和 18 并行
-- [20 看截图点（能看图的模型）](20-computer-vision.md)：**等 18 和 19 都合并后再做**
-
-**她自己**
-
-- [21 日和的表情、动作和口型对上她的标签](21-hiyori-motions.md)
-
-要用真的大模型跑的（18、20 里写了），先问用户。
+要用真的大模型跑的，先问用户。
 
 ## 已完成
 
+- [16 记忆留历史、定期整理](16-memory-history.md)（[结果](16-memory-history-result.md)）、[17 翻以前的对话](17-chat-search.md)（[结果](17-chat-search-result.md)）、[18 能看图的模型就把图给它看](18-vision-models.md)（[结果](18-vision-models-result.md)）、[19 按界面元素操作电脑](19-computer-elements.md)（[结果](19-computer-elements-result.md)）、[21 日和的表情、动作和口型](21-hiyori-motions.md)（[结果](21-hiyori-motions-result.md)）：Codex 做的，一起合并。还要在真机上看：19 的系统记事本空白页和真的密码管理器；18 用真的 Gemini 看图；21 长句子和不同音色下的口型
 - [15 对话里当场记住、忘掉](15-remember-in-chat.md)（[结果](15-remember-in-chat-result.md)）、[22 人格评测加上多轮对话](22-persona-multiturn.md)（[结果](22-persona-multiturn-result.md)）：Claude 做的；22 的真模型前后对比还没跑
 - [12 命令面板能找任务和项目](12-palette-search.md)（[结果](12-palette-search-result.md)）、[13 首次引导不挡操作](13-inline-onboarding.md)（[结果](13-inline-onboarding-result.md)）、[14 「关联 Gemini 对话」入口](14-gemini-button.md)（[结果](14-gemini-button-result.md)）：都已合并；12 的跨应用快捷键还要在真机上看
 
