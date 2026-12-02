@@ -53,7 +53,7 @@ from .tools.tasks import desktop_jpeg, tasks_skill
 from .tools.computer import computer_skill, computer_task_skill
 from .tools.desktop import desktop_skill
 from .tools.reminders import reminder_skill
-from .tools.memory import memory_skill
+from .tools.memory import memory_lookup_skill, memory_skill
 from .tools.mcp import McpHub, load_config
 from .tools.reader import make_resolver
 from .tools.search import BochaSearch, FreeSearch, MockSearch, SearchProvider, TavilySearch
@@ -376,7 +376,7 @@ def get_registry() -> SkillRegistry:
     registry = SkillRegistry([
         web_skill(http_client, search), knowledge_skill(get_knowledge()), code_skill(get_code_projects()),
         browser_skill(), browse_skill(get_browser(), settings.data_dir / "browser-sites.json"),
-        coding_skill(lambda: get_runtime()), reminder_skill(), memory_skill(),
+        coding_skill(lambda: get_runtime()), reminder_skill(), memory_skill(), memory_lookup_skill(),
         computer_skill(), computer_task_skill(lambda: get_runtime()), x_browser_skill(get_browser()),
         guide_skill(lambda: get_runtime()), chat_search_skill(get_chat_index),
         tasks_skill(lambda: get_runtime(), _phone_can_answer, desktop_jpeg),

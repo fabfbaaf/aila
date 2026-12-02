@@ -63,7 +63,7 @@ class _Bridge:
         self.brain = brain
 
     async def session_update(self, session_id: str, update: Any, **kw: Any) -> None:
-        self.brain.on_update(update)
+        self.brain.on_update(update, session_id)
 
     async def request_permission(self, session_id: str, tool_call: Any, options: list[Any], **kw: Any) -> Any:
         return self.brain.on_permission(tool_call, options)
@@ -158,6 +158,8 @@ class AgentBrain:
             last = next(m["content"] for m in reversed(messages) if m.get("role") == "user")
             fresh = (self._conn is None or signature != self._signature
                      or users[:-1][-3:] != self._said_users[-3:] or len(users) <= 1 and bool(self._said_users))
+            if self._turn is not None and not self._turn.done():
+                await self._cancel()  # 上一句还没说完（被截断了）：先让它停下，免得它的话混进这一句
             self._specs = specs
             if fresh:
                 await self._open(system, signature)
@@ -295,7 +297,10 @@ class AgentBrain:
 
     # ---------- 它说的话、它要的权限、它调艾拉的工具 ----------
 
-    def on_update(self, update: Any) -> None:
+    def on_update(self, update: Any, session_id: str | None = None) -> None:
+        # 只收当前会话的：上一句被截断时（步数用完、超时），旧会话可能还在往下说，那些话不能混进这一句
+        if session_id is not None and self._sid and session_id != self._sid:
+            return
         kind = getattr(update, "session_update", "")
         if kind in ("tool_call", "tool_call_update") and getattr(update, "title", None):
             # 记下工具的名字：Codex 请求批准时常常不带标题，只带编号
