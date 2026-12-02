@@ -11,15 +11,25 @@
 - 敏感的（密码、证件号……）不进；「这段不记」时说的本来就不会成为记忆和经历
 - 放在资料库里（只在本机），借资料库的「项目资料」范围（NOTES_SCOPE）圈出这几篇：查记忆时只在这几篇里找，
   资料页里也看得到（名字带「记忆笔记」）。记忆全部忘掉时笔记一起删掉
+- 自己跟着变（NotesKeeper）：桌面端推来记忆、删了经历时马上看一眼，平时十分钟看一眼；算出来的和上一版一样就不动
+  （放进资料库要算向量，不白算）。正本是记忆库里的那份（桌面端推过来对齐的）
 """
 
+import asyncio
+import hashlib
+import json
+import logging
+import threading
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from .recall import Memory, active
 from .sensitive import sensitive_reason
+
+log = logging.getLogger(__name__)
 
 NOTES_SCOPE = "memory-notes"
 PREFIX = "记忆笔记 · "
@@ -143,4 +153,94 @@ def core_summary(memories: list[Memory], now: datetime, limit: int = CORE_LIMIT)
     if not picked:
         return ""
     lines = [f"- {m.content}" + (f"（到 {_day(m.expires_at)}）" if m.kind == "event" and m.expires_at else "") for m in picked]
-    return "你记得的关于用户的基本情况（常驻；以前的事、你们做过的事、项目细节要用 recall_memory 查）：\n" + "\n".join(lines)
+    return ("你记得的关于用户的基本情况（常驻在这里，聊到相关的再用，和话题无关的别硬提；"
+            "以前的事、你们做过的事、项目细节要用 recall_memory 查）：\n" + "\n".join(lines))
+
+
+# ---------- 笔记自己跟着变 ----------
+
+
+def fingerprint(notes: dict[str, str]) -> str:
+    return hashlib.sha256(json.dumps(notes, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+class NotesKeeper:
+    """记忆、经历变了就把笔记整篇重新整理。poke() 叫醒它马上看（等几秒，连着几次改动只整理一次），平时 every 秒看一次。
+
+    整理前先比一比：这一版和上一版（记在 state 文件里）一样、资料库里笔记也都在，就不动。
+    """
+
+    def __init__(self, store: Callable[[], Any], kb: Callable[[], Any], state: Path,
+                 every: float = 600.0, settle: float = 3.0, episode_kind: str = "episode") -> None:
+        self._store, self._kb, self._state = store, kb, state
+        self.every, self.settle, self._episode_kind = every, settle, episode_kind
+        self._wake: asyncio.Event | None = None  # start() 时才建：每次启动的事件循环可能不是同一个（测试里）
+        self._task: asyncio.Task[None] | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._lock = threading.Lock()  # 后台整理和接口上的「马上整理」不同时动资料库
+
+    def _last(self) -> str:
+        try:
+            return str(json.loads(self._state.read_text(encoding="utf-8")).get("fingerprint", ""))
+        except (OSError, ValueError, AttributeError):
+            return ""
+
+    def _remember(self, value: str) -> None:
+        try:
+            self._state.write_text(json.dumps({"fingerprint": value}), encoding="utf-8")
+        except OSError as err:
+            log.warning("记不下记忆笔记的版本：%s", type(err).__name__)
+
+    def refresh(self, now: datetime | None = None, force: bool = False) -> list[str] | None:
+        """看一眼，要整理就整理（同步，放到线程里跑）。返回这一版的笔记名；没变就返回 None"""
+        now = now or datetime.now().astimezone()
+        with self._lock:
+            store = self._store()
+            memories, episodes = store.facts(), store.recent(self._episode_kind, None, n=500)
+            notes = build_notes(memories, episodes, now)
+            value = fingerprint(notes)
+            kb = self._kb()
+            if not force and value == self._last() and len(kb.project_documents(NOTES_SCOPE)) == len(notes):
+                return None
+            names = rebuild(kb, memories, episodes, now)
+            self._remember(value)
+            return names
+
+    def forget(self) -> None:
+        """下次一定重新整理（有人直接改过资料库里的笔记时）"""
+        self._remember("")
+
+    def poke(self) -> None:
+        """记忆、经历变了：马上看一眼（没启动时什么也不做，等平时那次）"""
+        wake, loop = self._wake, self._loop
+        if wake is not None and loop is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(wake.set)  # 接口可能在线程池里叫它
+
+    def start(self) -> None:
+        if self._task is None:
+            self._wake, self._loop = asyncio.Event(), asyncio.get_running_loop()
+            self._task = asyncio.create_task(self._run(self._wake))
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+            self._task = self._wake = self._loop = None
+
+    async def _run(self, wake: asyncio.Event) -> None:
+        while True:
+            try:
+                await asyncio.wait_for(wake.wait(), self.every)
+            except TimeoutError:
+                pass
+            await asyncio.sleep(self.settle)  # 连着改好几条（全部忘掉、一轮对话记下好几件事）：等一等，只整理一次
+            wake.clear()
+            try:
+                names = await asyncio.to_thread(self.refresh)
+                if names is not None:
+                    log.info("记忆笔记重新整理了：%s", "、".join(names) or "（没有）")
+            except Exception as err:  # 资料库、记忆库一时用不了：下次再整理，不影响对话
+                log.warning("记忆笔记没整理成：%s", type(err).__name__)

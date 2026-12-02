@@ -138,6 +138,12 @@ class Digester:
 # ---------- 对话开头的背景 ----------
 
 
+def latest_summary(store: MemoryStore) -> str:
+    """最新一份对话摘要（滑出对话窗口的那段）：记忆当工具（core）时也放进背景，长对话才接得上"""
+    latest = store.recent(EPISODE, "", 1, source="chat")
+    return latest[0].content if latest else ""
+
+
 def chat_context(store: MemoryStore | None, memories: list[Memory], query: str, embedder: Any, now: datetime) -> str:
     """日期 + 和最近几句相关的事实 + 最新一份对话摘要 + 相关的经历。在线程里跑（要算向量、查库）"""
     if store is None:

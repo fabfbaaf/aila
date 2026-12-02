@@ -23,7 +23,7 @@ from ..memory import Memory, Turn
 from ..memory.extract import extract_turn
 from ..discoveries import Discoveries, mock_topics
 from .discoveries import get_discoveries
-from ..memory.episodes import Line, chat_context
+from ..memory.episodes import Line, chat_context, latest_summary
 from ..memory.chats import ChatIndexIn
 from ..memory.maintenance import Change, maintenance, past_context
 from ..memory.recall import MemoryVersion, active
@@ -37,7 +37,7 @@ from ..tags import Event
 from ..tools import SkillRegistry
 from ..tools.memory import RECALL, Recall
 from ..memory.recall import describe
-from ..memory.notes import core_summary, rebuild as rebuild_notes, search_notes
+from ..memory.notes import core_summary, search_notes
 from ..vision import ChatContent, ImagePart, apply_image_budget, as_text, chat_accepts_images, join_content, load_chat_image, prepare_image
 
 log = logging.getLogger("aila")
@@ -94,10 +94,11 @@ class ChatRequest(BaseModel):
     skills: dict[str, bool] = Field(default_factory=dict)
     # 认识多久了（桌面端算）：她按这个决定拘谨还是放松（persona.bond_note）
     bond: Bond | None = None
-    # 实验：auto（默认）每句话前面自动带上挑好的记忆；tool 不自动带，给她 recall_memory 自己查（像 Claude）
-    # notes：和 tool 一样，查的时候连记忆笔记（memory/notes.py，整理成篇放在资料库里的）一起查
-    # core：和 notes 一样，再在背景里常驻一小段「关于你」（身份、喜好、快到的日程，memory/notes.py 的 core_summary）
-    memoryMode: Literal["auto", "tool", "notes", "core"] = "auto"
+    # 记忆怎么用（四种用同一组题比过，见 README「记忆的几种用法」）：
+    # core（默认）：背景里常驻一小段「关于你」（身份、喜好、快到的日程，memory/notes.py 的 core_summary），
+    #   以前的版本、经历、项目细节她用 recall_memory 自己查，连记忆笔记一起查
+    # auto：每句话前面自动带上挑好的记忆；tool：不自动带，只给 recall_memory；notes：tool 再连笔记一起查
+    memoryMode: Literal["auto", "tool", "notes", "core"] = "core"
 
     @model_validator(mode="after")
     def limit_images(self) -> "ChatRequest":
@@ -152,9 +153,15 @@ async def memory_context(req: ChatRequest, embedder: Any, store: MemoryStore | N
     query = "\n".join(as_text(m.content) for m in req.messages if m.role == "user")[-300:]
     memories = [m.to_memory() for m in req.memories]
     if req.memoryMode in ("tool", "notes", "core"):
-        # 实验：记忆当工具（tools/memory.py 的 recall_memory）。背景里只留日期，记忆她要用时自己查；
-        # core 再常驻一小段「关于你」
-        context = describe([], now)
+        # 记忆当工具（tools/memory.py 的 recall_memory）：背景里只留日期，记忆她要用时自己查；
+        # core（默认）再常驻一小段「关于你」，和最新一份对话摘要：长对话滑出窗口的那段要接得上（「接着说」），这不是查记忆
+        earlier = ""
+        if req.memoryMode == "core" and store is not None:
+            try:
+                earlier = await asyncio.to_thread(latest_summary, store)
+            except Exception as err:  # 记忆库坏了也照常聊天
+                log.warning("记忆库读不了：%s", err)
+        context = describe([], now, earlier)
         if req.memoryMode == "core":
             core = core_summary(memories, now)
             context += f"\n\n{core}" if core else ""
@@ -222,8 +229,8 @@ async def chat(
     # 只把浏览器状态放进这一轮的背景，固定的系统提示词继续命中前缀缓存。
     off_record = req.messages[-1].private
     skill_flags = {**req.skills, "memory": False} if off_record else dict(req.skills)
-    # 实验：记忆当工具时给她 recall_memory（平时不给：两种方式对比时只差这一点）
-    skill_flags["memory_lookup"] = req.memoryMode in ("tool", "notes", "core")
+    # 记忆当工具时给她 recall_memory（auto 不给）；技能包菜单里关了也不给
+    skill_flags["memory_lookup"] = req.memoryMode != "auto" and req.skills.get("memory_lookup", True)
     toolbox = await asyncio.to_thread(registry.toolbox, skill_flags)
     context = await memory_context(req, embedder, store, await asyncio.to_thread(herself_note))
     if "browser_read" in toolbox.names and deps.get_browser().is_open:
@@ -421,18 +428,21 @@ async def chat_index(req: ChatIndexIn) -> dict[str, int]:
 
 
 @router.post("/memory/notes")
-async def memory_notes(req: FactsIn, store: MemoryStore = Depends(get_memory_store)) -> dict[str, list[str]]:
-    """把记忆和经历整理成几篇记忆笔记放进资料库（整篇换掉上一版）。桌面端隔一段时间调一次；评测前先调"""
+async def memory_notes(req: FactsIn | None = None, store: MemoryStore = Depends(get_memory_store)) -> dict[str, list[str]]:
+    """马上把记忆和经历整理成几篇记忆笔记放进资料库（整篇换掉上一版）。平时不用调：记忆变了会自己整理（NotesKeeper）。
+    带上记忆的话先对齐到记忆库（和 PUT /memory/facts 一样），评测时这样用"""
     def work() -> list[str]:
-        episodes = store.recent(EPISODE, None, n=500)
-        return rebuild_notes(deps.get_knowledge(), [m.to_memory() for m in req.memories], episodes, datetime.now().astimezone())
+        if req is not None and req.memories:
+            store.sync_facts([m.to_memory() for m in req.memories])
+        return deps.get_notes_keeper().refresh(force=True) or []
 
     return {"notes": await asyncio.to_thread(work)}
 
 
 @router.delete("/memory/notes")
 async def memory_notes_delete() -> dict[str, int]:
-    """记忆全部忘掉时：记忆笔记一起删"""
+    """删掉记忆笔记（对比记忆的几种用法时用；那时要用 AILA_MEMORY_NOTES=off 起服务，不然记忆一变又整理出来）。
+    全部忘掉不用调这个：桌面端推来空的记忆，笔记自己跟着变"""
     def work() -> int:
         from ..memory.notes import NOTES_SCOPE
 
@@ -441,6 +451,7 @@ async def memory_notes_delete() -> dict[str, int]:
         for doc_id in ids:
             kb.delete(doc_id)
         kb.set_project_documents(NOTES_SCOPE, [])
+        deps.get_notes_keeper().forget()
         return len(ids)
 
     return {"deleted": await asyncio.to_thread(work)}
@@ -450,6 +461,7 @@ async def memory_notes_delete() -> dict[str, int]:
 async def memory_facts(req: FactsIn, store: MemoryStore = Depends(get_memory_store)) -> dict[str, int]:
     """桌面端的全部记忆（正本在桌面端）对齐到记忆库：记忆变了、AI 服务刚启动时推一次。删掉的在这里也删掉"""
     changed = await asyncio.to_thread(store.sync_facts, [m.to_memory() for m in req.memories])
+    deps.get_notes_keeper().poke()  # 记忆笔记跟着变（全部忘掉时《关于你》也跟着没了）
     return {"changed": changed, "total": len(req.memories)}
 
 
@@ -480,12 +492,15 @@ def memory_episodes(limit: int = 100, store: MemoryStore = Depends(get_memory_st
 def memory_forget_episode(entry_id: str, store: MemoryStore = Depends(get_memory_store)) -> dict[str, bool]:
     if not store.forget_episode(entry_id):
         raise HTTPException(status_code=404, detail="没有这条")
+    deps.get_notes_keeper().poke()  # 笔记里的那段也跟着删
     return {"ok": True}
 
 
 @router.delete("/memory/episodes")
-def memory_forget_episodes(store: MemoryStore = Depends(get_memory_store)) -> dict[str, int]:
-    return {"deleted": store.forget_episodes()}
+async def memory_forget_episodes(store: MemoryStore = Depends(get_memory_store)) -> dict[str, int]:
+    deleted = await asyncio.to_thread(store.forget_episodes)
+    deps.get_notes_keeper().poke()
+    return {"deleted": deleted}
 
 
 # ---------- 对话的大脑是本机 Agent 时：艾拉的工具用 MCP 挂给它（app/brain.py） ----------

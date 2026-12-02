@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { t, dateText, lang } from '../../i18n'
-import { onActivated, onMounted, ref } from 'vue'
+import { computed, onActivated, onMounted, ref } from 'vue'
 import type { KnowledgeDoc } from '../../../../shared/cloud'
 import { MAX_DOCUMENT_BYTES } from '../../../../shared/drop'
 import { bridge } from '../../platform/bridge'
 import { store } from '../store'
 import type { DocumentSource } from '../../../../shared/evidence'
 import EvidenceSources from '../../components/EvidenceSources.vue'
+import { noteTitle, splitKnowledge } from '../knowledgeList'
 
 const api = bridge!
 const docs = ref<KnowledgeDoc[]>([])
@@ -17,6 +18,8 @@ const query = ref('')
 const searching = ref(false)
 const searched = ref<null | DocumentSource[]>(null)
 const searchError = ref('')
+// 你放进来的和她整理的记忆笔记分开放（knowledgeList.ts）
+const split = computed(() => splitKnowledge(docs.value))
 
 async function inspect(): Promise<void> {
   if (searching.value || !query.value.trim()) return
@@ -115,8 +118,8 @@ onActivated(loadVisible)
   </div>
 
   <div v-else class="card" @dragover.prevent @drop.prevent="addDropped">
-    <table v-if="docs.length" class="list">
-      <tr v-for="d in docs" :key="d.id">
+    <table v-if="split.mine.length" class="list">
+      <tr v-for="d in split.mine" :key="d.id">
         <td class="name">{{ d.name }}</td>
         <td class="meta">{{ size(d) }} · {{ t('{n} 段', { n: d.chunks }) }}</td>
         <td class="meta">{{ date(d.addedAt) }}</td>
@@ -132,6 +135,18 @@ onActivated(loadVisible)
       </button>
       <span class="hint">{{ t('扫描版 PDF（图片）要先做文字识别才能读。') }}</span>
     </div>
+  </div>
+
+  <div v-if="!offline && split.notes.length" class="card notes">
+    <h3>{{ t('她整理的记忆笔记') }}</h3>
+    <p class="hint">{{ t('她把记得的事和你们一起做过的事整理成这几篇，查记忆时会翻。记忆变了她会自己重新整理；要她忘掉什么，去记忆页删。') }}</p>
+    <table class="list">
+      <tr v-for="d in split.notes" :key="d.id">
+        <td class="name">{{ noteTitle(d.name) }}</td>
+        <td class="meta">{{ size(d) }} · {{ t('{n} 段', { n: d.chunks }) }}</td>
+        <td class="meta">{{ date(d.addedAt) }}</td>
+      </tr>
+    </table>
   </div>
 
   <details v-if="!offline && docs.length" class="card inspect">

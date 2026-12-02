@@ -62,6 +62,8 @@ class Settings:
     rerank_model_dir: str = ""
     # 对话模型图片能力，默认按模型名识别。
     llm_vision: str = "auto"
+    # 记忆笔记自己跟着记忆变（memory/notes.py 的 NotesKeeper）；跑记忆评测对比几种用法时关掉，免得笔记自己长回来
+    memory_notes: bool = True
 
     @property
     def mock(self) -> bool:
@@ -112,4 +114,5 @@ def load_settings() -> Settings:
         mail_host=os.getenv("AILA_MAIL_HOST", "").strip(),
         bundled_models_dir=Path(os.environ["AILA_BUNDLED_MODELS_DIR"]) if os.getenv("AILA_BUNDLED_MODELS_DIR") else None,
         rerank_model_dir=os.getenv("AILA_RERANK_MODEL_DIR", "").strip(),
+        memory_notes=os.getenv("AILA_MEMORY_NOTES", "on").strip().lower() not in ("off", "0", "false"),
     )

@@ -163,4 +163,7 @@ export const EN15: Record<string, string> = {
   "子任务 {name}": "subtask {name}",
   子任务: "subtask",
   "在做：": "Working: ",
+  '她整理的记忆笔记': 'Memory notes she wrote',
+  '她把记得的事和你们一起做过的事整理成这几篇，查记忆时会翻。记忆变了她会自己重新整理；要她忘掉什么，去记忆页删。':
+    'She sorts what she remembers and what you did together into these notes and reads them when recalling. They update when her memories change; to make her forget something, delete it on the Memory page.',
 }

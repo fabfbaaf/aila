@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from .runtime.schedules import Scheduler, ScheduleStore
     from .agenda import Calendar
     from .tools.agenda import MeetingWatcher
+    from .memory.notes import NotesKeeper
     from .phone import PhoneServer, PhoneStore
     from .android import Adb, AndroidSession, AndroidSettings
 
@@ -291,6 +292,14 @@ def get_knowledge() -> KnowledgeBase:
 def get_memory_store() -> MemoryStore:
     """记忆库（memory/store.py）：关于你的事、对话摘要、编程任务的经历、项目约定。向量模型用到时现取"""
     return MemoryStore(settings.data_dir / "memory.sqlite3", lambda: get_embedder())
+
+
+@lru_cache
+def get_notes_keeper() -> "NotesKeeper":
+    """记忆笔记跟着记忆、经历变（memory/notes.py）：推来记忆、删了经历时叫醒它，平时十分钟看一眼"""
+    from .memory.notes import NotesKeeper
+
+    return NotesKeeper(get_memory_store, get_knowledge, settings.data_dir / "memory-notes.json")
 
 
 @lru_cache

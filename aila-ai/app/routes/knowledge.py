@@ -11,13 +11,16 @@ from pydantic import BaseModel, Field
 from ..deps import get_knowledge
 from ..knowledge import DocumentError, KnowledgeBase
 from ..knowledge.parse import MAX_BYTES, office_preview
+from ..memory.notes import NOTES_SCOPE
 
 router = APIRouter(prefix="/knowledge")
 
 
 @router.get("")
 def documents(kb: KnowledgeBase = Depends(get_knowledge)) -> list[dict[str, Any]]:
-    return [asdict(d) for d in kb.documents()]
+    """资料列表；她自己整理的记忆笔记（memory/notes.py）标上 memoryNote，资料页单独放、不给删（删了也会再整理出来）"""
+    notes = set(kb.project_documents(NOTES_SCOPE))
+    return [{**asdict(d), **({"memoryNote": True} if d.id in notes else {})} for d in kb.documents()]
 
 
 async def _document_bytes(request: Request) -> bytes:

@@ -121,6 +121,8 @@ export interface KnowledgeDoc {
   chars: number
   chunks: number
   addedAt: string
+  /** 她把记忆和经历整理成的笔记（AI 服务的 memory/notes.py）：记忆变了自己重新整理，不是你放进来的 */
+  memoryNote?: boolean
 }
 
 export interface KnowledgeAddResult {

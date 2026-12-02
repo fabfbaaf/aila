@@ -11,6 +11,7 @@
 和真的对话走同一条路（POST /chat）：所以要先起一个 AI 服务。用反重力（或者别的本机 Agent）当对话的大脑时，
 它要回调服务的工具接口，服务的设置里把对话的大脑设成它（AILA_CHAT_BRAIN=antigravity）。
 经历要先写进那个服务的记忆库：--data-dir 给服务的数据目录（AILA_DATA_DIR）。
+服务要带 AILA_MEMORY_NOTES=off 起：不然记忆笔记会自己整理出来，混进不该看到笔记的那几种用法。
 
 用法（在 aila-ai 目录下）：
     .venv\\Scripts\\python scripts\\eval_memory_modes.py --url http://127.0.0.1:8766 --data-dir <服务的数据目录>

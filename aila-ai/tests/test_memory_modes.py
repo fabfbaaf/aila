@@ -50,10 +50,18 @@ def chat(model: Spy, text: str, mode: str | None) -> str:
 
 def test_auto_mode_puts_memories_in_the_background_and_has_no_lookup_tool() -> None:
     model = Spy()
-    chat(model, "我的猫叫什么", None)
+    chat(model, "我的猫叫什么", "auto")
     messages, tools = model.seen[0]
     assert "团子" in str(messages[-1]["content"])
     assert "recall_memory" not in tools
+
+
+def test_default_is_core() -> None:
+    """默认是第四种（笔记 + 常驻小结）：桌面端、手机都不用带 memoryMode"""
+    model = Spy()
+    chat(model, "我的猫叫什么", None)
+    messages, tools = model.seen[0]
+    assert "团子" in str(messages[-1]["content"]) and "recall_memory" in tools
 
 
 def test_tool_mode_keeps_the_background_clean_and_lets_her_look_up() -> None:

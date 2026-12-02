@@ -1,5 +1,6 @@
 """记忆笔记：整理成几篇、以前的前后放一起、敏感和过期的不进、整篇换掉不追加、查得到"""
 
+import asyncio
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -9,7 +10,7 @@ from fastapi.testclient import TestClient
 from app import deps
 from app.knowledge import KnowledgeBase
 from app.main import app
-from app.memory.notes import NOTES_SCOPE, build_notes, rebuild, search_notes
+from app.memory.notes import NOTES_SCOPE, NotesKeeper, build_notes, rebuild, search_notes
 from app.memory.recall import Memory, MemoryVersion
 from app.memory.store import Entry
 
@@ -63,3 +64,52 @@ def test_notes_endpoints_rebuild_and_delete() -> None:
     assert len(deps.get_knowledge().project_documents(NOTES_SCOPE)) == 1
     assert client.delete("/memory/notes").json() == {"deleted": 1}
     assert deps.get_knowledge().project_documents(NOTES_SCOPE) == []
+
+
+class FakeStore:
+    def __init__(self, facts: list[Memory], episodes: list[Entry]) -> None:
+        self.memories, self.episodes = facts, episodes
+
+    def facts(self) -> list[Memory]:
+        return list(self.memories)
+
+    def recent(self, kind: str, scope: str | None = None, n: int = 3, source: str | None = None) -> list[Entry]:
+        return list(self.episodes)[:n]
+
+
+def test_keeper_rebuilds_only_when_something_changed(tmp_path: Path) -> None:
+    """记忆变了才整理（放进资料库要算向量，不白算）；全部忘掉以后《关于你》跟着没了，经历的笔记还在"""
+    kb = KnowledgeBase(tmp_path / "kb.sqlite3", lambda: None)
+    store = FakeStore(MEMS, EPISODES)
+    keeper = NotesKeeper(lambda: store, lambda: kb, tmp_path / "notes.json")
+    assert keeper.refresh(NOW) == ["关于你", "一起做过的事 · 2026 年 11 月", "项目笔记 · tea-shop"]
+    assert keeper.refresh(NOW) is None  # 没变：不动
+    store.memories = []  # 全部忘掉
+    assert keeper.refresh(NOW) == ["一起做过的事 · 2026 年 11 月", "项目笔记 · tea-shop"]
+    assert not any("林舟" in h for h in search_notes(kb, "林舟"))
+    for doc_id in kb.project_documents(NOTES_SCOPE):  # 资料库里的笔记被删了：下次补回来
+        kb.delete(doc_id)
+    assert keeper.refresh(NOW) is not None
+    # 重启服务（新的 keeper、同一个状态文件）：没变就不重新整理
+    assert NotesKeeper(lambda: store, lambda: kb, tmp_path / "notes.json").refresh(NOW) is None
+    kb.close()
+
+
+def test_keeper_wakes_up_when_poked(tmp_path: Path) -> None:
+    """推来记忆、删了经历：叫醒它，几乎马上整理，不等平时那十分钟"""
+    kb = KnowledgeBase(tmp_path / "kb.sqlite3", lambda: None)
+    keeper = NotesKeeper(lambda: FakeStore(MEMS, []), lambda: kb, tmp_path / "notes.json", every=3600, settle=0)
+    keeper.poke()  # 没启动时叫它：什么也不做
+
+    async def run() -> None:
+        keeper.start()
+        keeper.poke()
+        for _ in range(200):
+            if kb.project_documents(NOTES_SCOPE):
+                break
+            await asyncio.sleep(0.02)
+        await keeper.stop()
+
+    asyncio.run(run())
+    assert len(kb.project_documents(NOTES_SCOPE)) == 1
+    kb.close()

@@ -171,12 +171,13 @@ def memory_skill() -> Skill:
     ])
 
 
-# ---------- 实验：记忆当工具（像 Claude 那样） ----------
+# ---------- 记忆当工具（像 Claude 那样） ----------
 #
-# 平时（自动塞）：每句话前面的 <背景> 里由程序挑好几条记忆放进去（routes/chat.py 的 memory_context）。
-# 记忆当工具：<背景> 里不放记忆，她先理解问题，觉得要用再自己查（recall_memory），查什么词也由她定。
-# 查出来的和自动塞的是同一套挑法（chat_context + past_context），只是「谁决定查、用什么词查」不一样：
-# 两种方式对比时，差别只在这一点上（scripts/eval_memory_modes.py）。默认关，对话请求里 memoryMode="tool" 才打开。
+# 自动塞（memoryMode auto）：每句话前面的 <背景> 里由程序挑好几条记忆放进去（routes/chat.py 的 memory_context）。
+# 记忆当工具：<背景> 里最多一小段基本情况（默认的 core），她先理解问题，觉得要用再自己查（recall_memory），查什么词也由她定。
+# 查出来的和自动塞的是同一套挑法（chat_context + past_context），再加上记忆笔记（notes、core）。
+# 几种用法用同一组题比过（scripts/eval_memory_modes.py），默认 core；auto 时不给这个工具。
+# 技能包菜单里能关：关了她只知道常驻的那一小段，以前的事、做过的事查不了。
 
 
 def memory_lookup_skill() -> Skill:
@@ -212,13 +213,13 @@ def memory_lookup_skill() -> Skill:
         found = "\n".join(part for part in (body, past.strip(), noted) if part)
         return found or "记忆里没有和这个相关的。照实说不知道，不要编。"
 
-    return Skill("memory_lookup", "查记忆（实验）", "她要用的时候自己去查对你的记忆，不在每句话前面自动带上", [Tool(
+    return Skill("memory_lookup", "查记忆", "她要用的时候自己去查对你的记忆：以前的事、你们一起做过的事、项目的经过", [Tool(
         "recall_memory",
         "查你对用户的长期记忆：他是谁、喜好和习惯、日程、你们以前聊过和一起做过的事、他以前的情况（比如搬家前住哪）。"
-        "这些不会自动放进 <背景>：用户问到他自己、你们以前的事，或者回答要看他的情况（推荐吃什么、安排时间、关心近况）时，先用它查。"
+        "<背景> 里最多只有一小段基本情况，细节不在那里：用户问到他自己、你们以前的事，或者回答要看他的情况（推荐吃什么、安排时间、关心近况）时，先用它查。"
         "query 写要查的事，问以前的情况时写上「以前」。查不到就照实说不知道，不要编。",
         {"type": "object", "properties": {"query": {"type": "string", "description": "要查的事，比如「用户的猫」「上次登录 502 的问题」「以前住哪」"}},
          "required": ["query"]},
         recall_memory,
         lambda _: "正在想你说过的事",
-    )], default_enabled=False)
+    )])
