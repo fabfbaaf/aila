@@ -2,12 +2,11 @@
 
 ## 待做（Codex）
 
-- [20 看截图点（能看图的模型）](20-computer-vision.md)：18 和 19 都合并了，可以开始。先看 [18 的结果](18-vision-models-result.md)（怎么认出能看图的模型、图怎么带进消息）和 [19 的结果](19-computer-elements-result.md)（确认截图、碰不得的窗口、Esc 停下都在哪里接）。
-
-要用真的大模型跑的，先问用户。
+现在没有。新任务写好说明后加在这里。
 
 ## 已完成
 
+- [20 看截图点坐标](20-computer-vision.md)（[结果](20-computer-vision-result.md)），以及 18 的补充：已登录的本机 Agent 直接看截图（[结果](18-vision-models-result.md)）。Codex 做的。还要在真机上看：真模型一轮完整的看图加点击、多显示器、拖动、真的密码管理器窗口
 - [16 记忆留历史、定期整理](16-memory-history.md)（[结果](16-memory-history-result.md)）、[17 翻以前的对话](17-chat-search.md)（[结果](17-chat-search-result.md)）、[18 能看图的模型就把图给它看](18-vision-models.md)（[结果](18-vision-models-result.md)）、[19 按界面元素操作电脑](19-computer-elements.md)（[结果](19-computer-elements-result.md)）、[21 日和的表情、动作和口型](21-hiyori-motions.md)（[结果](21-hiyori-motions-result.md)）：Codex 做的，一起合并。还要在真机上看：19 的系统记事本空白页和真的密码管理器；18 用真的 Gemini 看图；21 长句子和不同音色下的口型
 - [15 对话里当场记住、忘掉](15-remember-in-chat.md)（[结果](15-remember-in-chat-result.md)）、[22 人格评测加上多轮对话](22-persona-multiturn.md)（[结果](22-persona-multiturn-result.md)）：Claude 做的；22 的真模型前后对比还没跑
 - [12 命令面板能找任务和项目](12-palette-search.md)（[结果](12-palette-search-result.md)）、[13 首次引导不挡操作](13-inline-onboarding.md)（[结果](13-inline-onboarding-result.md)）、[14 「关联 Gemini 对话」入口](14-gemini-button.md)（[结果](14-gemini-button-result.md)）：都已合并；12 的跨应用快捷键还要在真机上看
