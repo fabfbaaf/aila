@@ -114,7 +114,8 @@ const api = {
   // 语音
   /** 本地 AI 服务地址（语音 WebSocket 由渲染层直接连） */
   aiUrl: process.env['AILA_AI_URL'] ?? AI_SERVICE_URL,
-  synthesize: (text: string): Promise<ArrayBuffer | null> => ipcRenderer.invoke('tts:synthesize', text),
+  /** preview：设置页的「试听」，语音合成用不了时要报错（平时用不了就只显示文字） */
+  synthesize: (text: string, preview = false): Promise<ArrayBuffer | null> => ipcRenderer.invoke('tts:synthesize', text, preview),
   voiceWarmup: (parts: { tts?: boolean; ears?: boolean }): Promise<void> => ipcRenderer.invoke('voice:warmup', parts),
   onVoiceMenu: (cb: (action: VoiceMenuAction) => void): Unsubscribe => listen('voice:menu', cb),
 

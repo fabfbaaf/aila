@@ -72,7 +72,7 @@ async function save(): Promise<void> {
 /** 用现在保存的设置念一句给你听（新设置要先保存，加载好之后再试） */
 async function listen(): Promise<void> {
   try {
-    const wav = await api.synthesize(t(SAMPLE))
+    const wav = await api.synthesize(t(SAMPLE), true) // 试听：用不了要告诉你，不悄悄跳过
     if (!wav) return
     const ctx = new AudioContext()
     const source = ctx.createBufferSource()
