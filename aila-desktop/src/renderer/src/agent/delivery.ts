@@ -72,7 +72,7 @@ export interface DeliveryBrief {
   files: number
   added: number
   deleted: number
-  tests: 'pass' | 'fail' | null
+  tests: 'pass' | 'fail' | 'stale' | 'unverified' | null
   ci: NonNullable<DeliveryCard['ci']>['state'] | null
 }
 
@@ -82,7 +82,9 @@ export function brief(card: DeliveryCard): DeliveryBrief {
     files: files.length,
     added: files.reduce((n, f) => n + (f.added ?? 0), 0),
     deleted: files.reduce((n, f) => n + (f.deleted ?? 0), 0),
-    tests: card.tests ? (card.tests.ok ? 'pass' : 'fail') : null,
+    tests: card.tests
+      ? card.tests.freshness === 'current' ? (card.tests.ok ? 'pass' : 'fail') : card.tests.freshness ?? 'unverified'
+      : null,
     ci: card.ci?.state ?? null
   }
 }

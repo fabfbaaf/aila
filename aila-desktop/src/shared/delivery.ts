@@ -22,10 +22,11 @@ export type CheckState = 'pass' | 'fail' | 'pending' | 'skip'
 
 export interface DeliveryCard {
   changes: { files: DeliveryFile[]; base: string | null; note: string }
-  /** 最后一次跑测试（日志里最后一条像测试的命令）；没跑过是 null */
-  tests: { command: string; ok: boolean; tail: string; seq?: number } | null
+  /** 最后一次实际跑过的测试和当前工作区的对应关系。 */
+  tests: { command: string; ok: boolean; tail: string; seq?: number; freshness?: 'current' | 'stale' | 'unverified' } | null
   branch: string | null
   pr: { url: string; owner: string; repo: string; number: number } | null
+  pr_lookup?: boolean
   /** 没有 PR、或者没问 CI 时是 null；none：PR 上没有检查；unknown：问不到 */
   ci: {
     state: 'pass' | 'fail' | 'pending' | 'none' | 'unknown'

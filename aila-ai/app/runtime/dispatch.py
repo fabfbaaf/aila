@@ -842,18 +842,18 @@ class Dispatch:
     def _handback(self, child: "Session", pair: bool) -> Handback:
         end = next((e for e in reversed(child.events) if e["type"] == "turn_end"), {})
         engine = ENGINES.get(str(child.events[0].get("engine")))
+        root = child.workdir if child.workdir.is_dir() and not child.branch_closed else None
         files: list[tuple[str, int | None, int | None]] = []
         if child.branch and not child.branch_closed:
-            root = child.workdir if child.workdir.is_dir() else child.cwd
             try:
-                found = acceptance.changes(root, child.events, child.branch)["files"]
+                found = acceptance.changes(root or child.cwd, child.events, child.branch)["files"]
                 files = [(f["path"], f["added"], f["deleted"]) for f in found]
             except Exception as err:  # 工作区没了
                 log.warning("看子任务 %s 的改动失败：%s", child.id, err)
         said = next((str(e.get("text", "")) for e in reversed(child.events) if e["type"] == "assistant" and e.get("text")), "")
         branch = (child.branch or {}).get("branch", "") if not child.branch_closed else ""
         return Handback(child.id, self._title(child), engine.title if engine else "艾拉", str(end.get("reason", "")),
-                        str(end.get("error", "")), branch, files, acceptance.last_tests(child.events), said, pair)
+                        str(end.get("error", "")), branch, files, acceptance.last_tests(child.events, root), said, pair)
 
     def after_restart(self, parent: "Session") -> None:
         """打开主任务时：派出去的活里有做到一半服务就停了的，说一声（不自己重新开工）"""

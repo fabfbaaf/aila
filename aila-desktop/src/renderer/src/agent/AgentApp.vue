@@ -136,6 +136,7 @@ const newEngine = computed<AgentEngine | ''>(() => (newKind.value === 'computer'
 const modelsBusy = ref(false)
 const modelProblem = ref('')
 const newTaskError = ref('')
+const pendingStart = ref<{ id: string; goal: string; plan: boolean } | null>(null)
 const selectedGroup = computed(() => modelGroups.value.find((g) => g.engine === newPick.value.engine))
 const selectedModelProblem = computed(() => {
   const group = selectedGroup.value
@@ -201,6 +202,7 @@ async function installFor(engine: AgentEngine): Promise<void> {
   }
 }
 watch(picking, (on) => {
+  if (!on) pendingStart.value = null
   if (on) {
     userPickedNewModel = false
     newPick.value = lastPick()
@@ -474,6 +476,7 @@ watch(pickerChoices, (list) => {
 // 对话页「开成任务」：弹窗里填好那句话和项目（还没登记过的项目放在最前面），你按回车才开
 watch(newTaskDraft, (d) => {
   if (!d) return
+  pendingStart.value = null
   newGoal.value = d.goal
   if (d.project) {
     if (!pickerChoices.value.some((c) => samePath(c.path, d.project!.path))) otherChoice.value = { ...d.project }
@@ -568,7 +571,7 @@ async function updatePair(action: PairAction): Promise<void> {
   }
 }
 
-async function open(sid: string): Promise<void> {
+async function open(sid: string): Promise<boolean> {
   managing.value = false
   const request = ++openRequest
   openingSid = sid
@@ -578,7 +581,7 @@ async function open(sid: string): Promise<void> {
   if (!sessions.value.some((s) => s.id === sid)) void refreshList() // 刚从别处交过来的任务
   try {
     const s = await source.get(sid)
-    if (request !== openRequest) return
+    if (request !== openRequest) return false
     const tr = reactive(new Transcript())
     for (const e of s.events) tr.apply(e)
     // 刷新同一个会话时，保留请求期间已经收到的事件（包括撤销结果）。
@@ -601,65 +604,69 @@ async function open(sid: string): Promise<void> {
     await nextTick()
     scrollToBottom()
     input.value?.focus()
+    return request === openRequest && current.value?.id === sid
   } catch (err) {
     if (request === openRequest) error.value = (err as Error).message
+    return false
   } finally {
     if (request === openRequest) opening.value = false
   }
 }
 
-async function startNew(path?: string): Promise<boolean> {
-  if (creating.value) return false
-  error.value = ''
-  newTaskError.value = ''
-  if (newKind.value === 'project' && selectedModelProblem.value) {
-    newTaskError.value = selectedModelProblem.value
-    return false
+async function createForDraft(): Promise<{ id: string; goal: string; plan: boolean } | null> {
+  const computer = newKind.value === 'computer'
+  const path = computer ? undefined : newPath.value
+  if (!computer && (!path || selectedModelProblem.value)) {
+    newTaskError.value = path ? selectedModelProblem.value : tr('先选一个项目，或者「选择其他文件夹…」')
+    return null
   }
   newBudgetError.value = ''
   let budget: number | null
   try { budget = parseBudget(newBudget.value) }
   catch (err) {
     newBudgetError.value = (err as Error).message
-    moreOpen.value = true // 花费上限在「更多选项」里：打开让你看到哪里不对
-    return false
-  }
-  creating.value = true
-  try {
-    const computer = newKind.value === 'computer'
-    const mode = computer && (newMode.value === 'auto' || newMode.value === 'full') ? 'ask' : newMode.value
-    const collaborators = computer ? [] : newCollaborators.value.map(({ agent, model }) => ({ agent, model }))
-    const s = await source.create(computer ? undefined : path, mode, computer ? false : newIsolate.value, budget, newKind.value,
-      computer ? null : newEngine.value || null, computer ? '' : newPick.value.value, collaborators)
-    if (!computer) rememberPick(newPick.value)
-    if (!computer && path) writeStore(LAST_PROJECT, path)
-    const keep = modeToRemember(mode)
-    if (!computer && keep) writeStore(LAST_MODE, keep)
-    await refreshList()
-    await open(s.id)
-    planNext.value = newPlan.value && !collaborators.length
-    return true
-  } catch (err) {
-    newTaskError.value = (err as Error).message
-    return false
-  } finally {
-    creating.value = false
-  }
-}
-
-/** 弹窗里点「开始」：开任务，写了要做什么就直接发出去（勾了「先出方案」就是出方案） */
-async function startQuick(): Promise<void> {
-  const computer = newKind.value === 'computer'
-  if (!computer && !newPath.value) {
-    newTaskError.value = tr('先选一个项目，或者「选择其他文件夹…」')
-    return
+    moreOpen.value = true
+    return null
   }
   const goal = computer ? newGoal.value.trim() : stripMention(newGoal.value, mentionedProject(newGoal.value, pickerChoices.value))
-  if (!(await startNew(computer ? undefined : newPath.value))) return
-  newGoal.value = ''
-  if (goal) {
-    text.value = goal
-    send()
+  const pick = newPick.value
+  const mode = computer && (newMode.value === 'auto' || newMode.value === 'full') ? 'ask' : newMode.value
+  const collaborators = computer ? [] : newCollaborators.value.map(({ agent, model }) => ({ agent, model }))
+  const plan = newPlan.value && !collaborators.length
+  const session = await source.create(path, mode, !computer && newIsolate.value, budget, newKind.value,
+    computer ? null : newEngine.value || null, computer ? '' : pick.value, collaborators)
+  if (!computer) rememberPick(pick)
+  if (path) writeStore(LAST_PROJECT, path)
+  const keep = modeToRemember(mode)
+  if (!computer && keep) writeStore(LAST_MODE, keep)
+  return { id: session.id, goal, plan }
+}
+
+/** 只在新任务已打开时发送目标。读取失败时重试同一任务，保留草稿。 */
+async function startQuick(): Promise<void> {
+  if (creating.value) return
+  creating.value = true
+  error.value = ''
+  newTaskError.value = ''
+  try {
+    const draft = pendingStart.value ?? await createForDraft()
+    if (!draft) return
+    pendingStart.value = draft
+    if (!(await open(draft.id)) || current.value?.id !== draft.id) {
+      newTaskError.value = tr('任务已创建。重试打开后会发送这段话。')
+      return
+    }
+    pendingStart.value = null
+    newGoal.value = ''
+    planNext.value = draft.plan
+    if (draft.goal) {
+      text.value = draft.goal
+      send()
+    }
+  } catch (err) {
+    newTaskError.value = (err as Error).message
+  } finally {
+    creating.value = false
   }
 }
 
@@ -1730,13 +1737,14 @@ onBeforeUnmount(() => {
           v-model="newGoal"
           class="goal"
           rows="3"
-          :disabled="creating"
+          :disabled="creating || !!pendingStart"
           :aria-label="tr('要她做什么')"
           :placeholder="newKind === 'computer'
             ? tr('要她在电脑上做什么？（可以先不写，开了再说）')
             : tr('要她做什么？（可以先不写，开了再说；打 @项目名 也能选项目）')"
           @keydown.stop="onGoalKey"
         />
+        <template v-if="!pendingStart">
         <div v-if="newKind === 'project'" class="choices">
           <p class="choices-title">{{ tr('在哪个项目里做') }}</p>
           <div class="project-chips" role="radiogroup" :aria-label="tr('在哪个项目里做')">
@@ -1834,11 +1842,12 @@ onBeforeUnmount(() => {
         <p v-if="newKind === 'computer'" class="dim">{{ tr('从你的用户目录开始，通过命令和脚本操作。没有自动权限；危险命令和受保护位置每次都要问。批量操作先列方案，移动、改名等命令无法靠「撤销这一轮」恢复。') }}</p>
         <p v-else class="dim">{{ tr('她只在这个文件夹里读写；删除、推送这类危险命令不管哪种模式都会先问你。') }}</p>
         </details>
+        </template>
         <p v-if="error" class="budget-error" role="alert">{{ error }}</p>
         <p v-if="newTaskError" class="budget-error" role="alert">{{ newTaskError }}</p>
         <div class="picker-actions">
           <button type="button" class="new start-new" :disabled="creating" @click="startQuick">
-            {{ creating ? tr('正在开任务…') : newKind === 'computer' ? tr('开电脑任务') : tr('开始') }}
+            {{ creating ? tr('正在开任务…') : pendingStart ? tr('重试打开任务') : newKind === 'computer' ? tr('开电脑任务') : tr('开始') }}
           </button>
           <button type="button" class="ghost" :disabled="creating" @click="picking = false">{{ tr('取消') }}</button>
           <span class="dim keys">{{ tr('Enter 开始 · Shift+Enter 换行 · Esc 取消') }}</span>

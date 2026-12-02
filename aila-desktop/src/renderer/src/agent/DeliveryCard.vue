@@ -7,7 +7,7 @@
  *   底下写一句总的意见，「通过」或「退回修改」。退回修改时意见由服务那边的代码拼成一段话交给她，接着在这个任务里改
  * - 卡片上的东西全是代码算的（服务的 acceptance.py），不放她自己的描述
  *
- * 数据自己拿：任务停下来（stamp 变了）就重新算一次改动和测试；有 PR 再问一次 CI（要联网，慢一点）
+ * 任务停下来（stamp 变了）时先算改动和测试，再查当前分支的 PR 和 CI。
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import { t } from '../i18n'
@@ -45,13 +45,13 @@ let request = 0
 async function load(withCi: boolean): Promise<void> {
   const sid = props.sid
   const mine = ++request
-  if (withCi) ciLoading.value = true
+  ciLoading.value = withCi
   try {
     const next = await props.source.delivery(sid, withCi)
     if (mine !== request || sid !== props.sid) return
     card.value = next
     if (!next.changes.files.some((f) => f.path === picked.value)) picked.value = next.changes.files[0]?.path ?? ''
-    if (!withCi && next.pr) void load(true) // 有 PR：再问一次 CI
+    if (!withCi && (next.pr || (next.pr_lookup && hasDelivery(next)))) void load(true)
   } catch {
     if (mine === request && !withCi) card.value = null // 旧服务没有这个接口、或者电脑任务：不显示
   } finally {
@@ -76,6 +76,14 @@ watch(
 
 const shown = computed(() => (hasDelivery(card.value) ? card.value : null))
 const facts = computed(() => (shown.value ? brief(shown.value) : null))
+const TEST_TEXT = {
+  pass: '最后一次测试过了',
+  fail: '最后一次测试没过',
+  stale: '测试后改动已变，需重跑',
+  unverified: '测试结果还没和当前改动核对'
+}
+const testsText = computed(() => t(facts.value?.tests ? TEST_TEXT[facts.value.tests] : '还没跑过测试'))
+const testsTone = computed(() => facts.value?.tests === 'pass' ? 'ok' : facts.value?.tests === 'fail' ? 'bad' : 'dim')
 const file = computed(() => shown.value?.changes.files.find((f) => f.path === picked.value) ?? null)
 const lines = computed<DiffLine[]>(() => {
   if (!file.value) return []
@@ -115,7 +123,7 @@ const pickedImpact = computed(() => (file.value ? impactOf(impact.value, file.va
 async function openCard(): Promise<void> {
   if (!shown.value) return
   if (!dialog.value?.open) dialog.value?.showModal()
-  if (shown.value.pr && !ciLoading.value) void load(true) // 打开时再问一次最新的 CI
+  void load(false) // 手动打开时也重读工作区，捕捉任务日志以外的改动。
   void loadImpact()
 }
 
@@ -194,9 +202,7 @@ function lineNo(n: number | null): string {
         <span v-if="facts.added" class="plus">+{{ facts.added }}</span>
         <span v-if="facts.deleted" class="minus">−{{ facts.deleted }}</span>
       </li>
-      <li :class="facts.tests === 'pass' ? 'ok' : facts.tests === 'fail' ? 'bad' : 'dim'">
-        {{ facts.tests === 'pass' ? t('最后一次测试过了') : facts.tests === 'fail' ? t('最后一次测试没过') : t('还没跑过测试') }}
-      </li>
+      <li :class="testsTone">{{ testsText }}</li>
       <li v-if="shown.pr" :class="facts.ci === 'pass' ? 'ok' : facts.ci === 'fail' ? 'bad' : 'dim'">
         PR #{{ shown.pr.number }}<template v-if="ciText"> · {{ ciText }}</template>
       </li>
@@ -217,7 +223,7 @@ function lineNo(n: number | null): string {
         <div class="block">
           <h4>{{ t('测试') }}</h4>
           <template v-if="shown.tests">
-            <p :class="shown.tests.ok ? 'ok' : 'bad'">{{ shown.tests.ok ? t('最后一次测试过了') : t('最后一次测试没过') }}</p>
+            <p :class="testsTone">{{ testsText }}</p>
             <code class="cmd">{{ shown.tests.command }}</code>
             <details v-if="shown.tests.tail">
               <summary>{{ t('看输出的最后一段') }}</summary>
@@ -240,7 +246,7 @@ function lineNo(n: number | null): string {
               </li>
             </ul>
           </template>
-          <p v-else class="dim">{{ t('还没开 PR（可以让她 /pr）。') }}</p>
+          <p v-else class="dim">{{ ciLoading ? t('正在查当前分支的 PR……') : t('当前分支暂未核实到 PR。') }}</p>
         </div>
       </div>
 

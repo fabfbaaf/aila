@@ -5,18 +5,20 @@
 - 交付卡的内容全部由代码算，不让她自己说：
   - 改了哪些文件、每个文件的 diff：在新分支上做的和分支开出来时比（她就在那个临时目录里改）；
     直接在项目里做的只看这个任务改过的文件（你自己同时改的别的文件不算进来）
-  - 最后一次跑测试：日志里最后一条像测试的命令（pytest、vitest、npm test……）和它的结果
-  - PR：日志里最后出现的 GitHub PR 链接；CI：有 gh 就用 gh 问，没有就问 GitHub 的公开接口（私有仓库问不到就说问不到）
+  - 测试：日志里的命令和结果，还要核对测试时的工作区是否仍是当前版本
+  - PR：按 Git 的当前分支和来源仓库查 GitHub，CI 用核对过的 PR
 - 退回修改：你在 diff 上点某一行写的意见，加上一句总的，由代码拼成一段话交给她，接着在这个任务里改
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
 import subprocess
 import urllib.request
+from urllib.parse import urlencode
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -36,6 +38,7 @@ TEST_COMMAND = re.compile(
     re.I,
 )
 PR_URL = re.compile(r"https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)")
+GITHUB_REMOTE = re.compile(r"(?:https?://github\.com/|ssh://git@github\.com/|git@github\.com:)([\w.-]+)/([\w.-]+?)(?:\.git)?", re.I)
 
 
 # ---------- 验收记录 ----------
@@ -103,18 +106,30 @@ def _git(root: Path, *args: str, timeout: float = 20) -> str | None:
     return p.stdout if p.returncode == 0 else None
 
 
-def _calls(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """工具调用编号 → 名字和参数（她自己的、本机 Agent 的都记在 assistant 事件的 tool_calls 里）"""
-    out: dict[str, dict[str, Any]] = {}
-    for e in events:
-        if e.get("type") == "assistant":
-            for c in e.get("tool_calls") or []:
-                try:
-                    args = json.loads(c.get("arguments") or "{}")
-                except ValueError:
-                    args = {}
-                out[str(c.get("id"))] = {"name": c.get("name"), "args": args if isinstance(args, dict) else {}}
-    return out
+def test_command(command: object) -> bool:
+    return isinstance(command, str) and bool(TEST_COMMAND.search(command))
+
+
+def workspace_stamp(root: Path) -> str | None:
+    """用 Git 的文件清单和文件状态核对工作区，不读文件正文或改暂存区。"""
+    top = _git(root, "rev-parse", "--show-toplevel", timeout=3)
+    if top is None:
+        return None
+    base = Path(top.rstrip("\r\n"))
+    files = _git(base, "ls-files", "-z", "--cached", "--others", "--exclude-standard", timeout=4)
+    if files is None:
+        return None
+    digest = hashlib.sha256()
+    for name in sorted(set(files.rstrip("\x00").split("\x00")) - {""}):
+        try:
+            info = (base / name).lstat()
+            entry = (name, info.st_mode, info.st_size, info.st_mtime_ns)
+        except (FileNotFoundError, NotADirectoryError):
+            entry = (name,)
+        except OSError:
+            return None
+        digest.update(json.dumps(entry, ensure_ascii=True).encode("ascii"))
+    return digest.hexdigest()
 
 
 def touched_files(events: list[dict[str, Any]]) -> list[str]:
@@ -126,30 +141,107 @@ def touched_files(events: list[dict[str, Any]]) -> list[str]:
     return out
 
 
-def last_tests(events: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """最后一次跑测试：命令、过没过、输出的最后一段"""
-    calls = _calls(events)
+def last_tests(events: list[dict[str, Any]], root: Path | None = None) -> dict[str, Any] | None:
+    """只认实际执行过的测试，保留结果但标明能否对应当前工作区。"""
+    calls: dict[str, str] = {}
     found = None
+    snapshot = None
+    edited = False
     for e in events:
-        if e.get("type") != "tool" or e.get("name") != "run_command":
+        kind = e.get("type")
+        if kind in ("user", "turn_end"):
+            calls.clear()  # 同一个工具编号可以在后续轮次复用
+        if kind == "assistant":
+            for call in e.get("tool_calls") or []:
+                call_id = str(call.get("id"))
+                calls.pop(call_id, None)
+                if call.get("name") != "run_command":
+                    continue
+                try:
+                    args = json.loads(call.get("arguments") or "{}")
+                except ValueError:
+                    continue
+                if isinstance(args, dict) and test_command(args.get("command")):
+                    calls[call_id] = args["command"]
+        if kind in ("undo", "stage_reset") or kind == "merge" and e.get("merged") or (
+            kind == "tool" and e.get("status") == "ok" and e.get("file")
+        ):
+            edited = True
+        if kind != "tool" or e.get("name") != "run_command" or e.get("status") not in ("ok", "error"):
             continue
-        command = str(calls.get(str(e.get("id")), {}).get("args", {}).get("command", ""))
-        if command and TEST_COMMAND.search(command):
+        if command := calls.pop(str(e.get("id")), ""):
             content = str(e.get("content", ""))
-            # 结果的 status 按退出码来：0 是 ok
-            found = {"command": command[:300], "ok": e.get("status") == "ok", "tail": content[-TAIL_CHARS:], "seq": e.get("seq")}
+            ok = e.get("status") == "ok" and e.get("exit_code") in (None, 0)
+            found = {"command": command[:300], "ok": ok, "tail": content[-TAIL_CHARS:], "seq": e.get("seq")}
+            snapshot = e.get("test_snapshot")
+            edited = False
+    if found is not None:
+        current = workspace_stamp(root) if root is not None and snapshot else None
+        if edited or current is not None and current != snapshot:
+            found["freshness"] = "stale"
+        else:
+            found["freshness"] = "current" if current is not None else "unverified"
     return found
 
 
-def pr_of(events: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """日志里最后出现的 GitHub PR 链接（她开 PR 时 gh 会打出来）"""
-    found = None
-    for e in events:
-        for text in (e.get("content"), e.get("text")):
-            if isinstance(text, str):
-                for m in PR_URL.finditer(text):
-                    found = {"url": m.group(0), "owner": m.group(1), "repo": m.group(2), "number": int(m.group(3))}
-    return found
+def github_branch(root: Path) -> tuple[str, list[str]] | None:
+    branch = (_git(root, "symbolic-ref", "--quiet", "--short", "HEAD") or "").strip()
+    if not branch:
+        return None
+    repositories = []
+    for line in (_git(root, "remote", "-v") or "").splitlines():
+        fields = line.split()
+        match = GITHUB_REMOTE.fullmatch(fields[1].rstrip("/")) if len(fields) >= 2 else None
+        if match:
+            repo = "/".join(match.groups()).lower()
+            if repo not in repositories:
+                repositories.append(repo)
+    return (branch, repositories) if repositories else None
+
+
+def _pr_link(url: object) -> dict[str, Any] | None:
+    match = PR_URL.fullmatch(url) if isinstance(url, str) else None
+    if match is None:
+        return None
+    return {"url": match[0], "owner": match[1], "repo": match[2], "number": int(match[3])}
+
+
+def pr_of(root: Path, target: tuple[str, list[str]], fetch: Any = None) -> dict[str, Any] | None:
+    """只接收 GitHub 证实来源和分支的 PR，兼容从 fork 发出的 PR。"""
+    branch, repositories = target
+    gh = shutil.which("gh")
+    if gh:
+        try:
+            result = subprocess.run([gh, "pr", "view", "--json", "url,headRefName,headRepository,headRepositoryOwner"],
+                                    cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                    timeout=12, creationflags=NO_WINDOW)
+            if result.returncode == 0:
+                data = json.loads(result.stdout)
+                owner = (data.get("headRepositoryOwner") or {}).get("login")
+                name = (data.get("headRepository") or {}).get("name")
+                link = _pr_link(data.get("url"))
+                if link and data.get("headRefName") == branch and f"{owner}/{name}".lower() in repositories:
+                    return link
+        except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+            pass
+    fetch = fetch or _fetch_json
+    for base in repositories:
+        for source in repositories:
+            owner = source.split("/", 1)[0]
+            query = urlencode({"state": "all", "head": f"{owner}:{branch}", "per_page": 20})
+            try:
+                rows = fetch(f"https://api.github.com/repos/{base}/pulls?{query}")
+            except (OSError, ValueError):
+                continue
+            if not isinstance(rows, list):
+                continue
+            for row in rows:
+                head = row.get("head") or {}
+                if head.get("ref") == branch and str((head.get("repo") or {}).get("full_name")).lower() == source:
+                    if link := _pr_link(row.get("html_url")):
+                        if f"{link['owner']}/{link['repo']}".lower() == base:
+                            return link
+    return None
 
 
 def changes(root: Path, events: list[dict[str, Any]], branch: dict[str, Any] | None, branch_gone: bool = False) -> dict[str, Any]:
@@ -272,12 +364,16 @@ def _fetch_json(url: str) -> Any:
 def card(root: Path, events: list[dict[str, Any]], branch: dict[str, Any] | None, branch_gone: bool = False,
          with_ci: bool = True, fetch: Any = None) -> dict[str, Any]:
     """交付卡：改动、测试、分支、PR、CI、验收结论（全部代码算）"""
-    pr = pr_of(events)
+    target = None if branch_gone else github_branch(root)
+    if target and branch and branch.get("branch") != target[0]:
+        target = None
+    pr = pr_of(root, target, fetch) if with_ci and target else None
     return {
         "changes": changes(root, events, branch, branch_gone),
-        "tests": last_tests(events),
+        "tests": last_tests(events, root if not branch_gone else None),
         "branch": branch.get("branch") if branch else None,
         "pr": pr,
+        "pr_lookup": target is not None,
         "ci": ci_status(pr, root, fetch) if with_ci else None,
         "acceptance": latest(events),
         "verdict": verdict_of(events),

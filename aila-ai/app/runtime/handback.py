@@ -67,7 +67,8 @@ def report_text(items: list[Handback]) -> str:
             lines.append("- 分支上没有改动")
         if h.tests:
             mark = "过了" if h.tests.get("ok") else "没过"
-            lines.append(f"- 最后一次测试：{h.tests.get('command', '')}（{mark}）")
+            check = {"stale": "，测试后改动已变", "unverified": "，未能核对是否对应当前改动"}
+            lines.append(f"- 最后一次测试：{h.tests.get('command', '')}（{mark}）{check.get(h.tests.get('freshness'), '')}")
         else:
             lines.append("- 没看到它跑测试")
         if h.said:

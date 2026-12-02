@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -69,7 +70,7 @@ def test_comments_are_cleaned_and_rejection_text_is_built_by_code() -> None:
     assert "总的意见" not in acceptance.rejection_text("", clean)
 
 
-def test_last_tests_and_pr_link_come_from_the_log() -> None:
+def test_last_tests_only_counts_executed_tests_in_the_right_turn() -> None:
     events = [*run("a", "npm.cmd run typecheck"), *run("b", ".venv\\Scripts\\python -m pytest -q", "error", "1 failed"),
               *run("c", "npx.cmd vitest run", "ok", "Tests 12 passed"), *run("d", "git status")]
     tests = acceptance.last_tests(events)
@@ -77,9 +78,69 @@ def test_last_tests_and_pr_link_come_from_the_log() -> None:
     assert acceptance.last_tests(run("x", "git status")) is None
     failed = acceptance.last_tests(run("b", "pytest", "error", "2 failed"))
     assert failed is not None and not failed["ok"]
-    log = [{"type": "tool", "content": "https://github.com/a/b/pull/3"}, {"type": "assistant", "text": "开好了：https://github.com/o/r-x/pull/12"}]
-    assert acceptance.pr_of(log) == {"url": "https://github.com/o/r-x/pull/12", "owner": "o", "repo": "r-x", "number": 12}
-    assert acceptance.pr_of([]) is None
+    assert tests["freshness"] == "unverified"
+    events = [*run("same", "pytest", content="1 passed"), {"type": "turn_end"}, {"type": "user"},
+              edit("src/cart.py"), *run("same", "git status"), *run("not-run", "pytest", status="denied")]
+    assert acceptance.last_tests(events) == {"command": "pytest", "ok": True, "tail": "1 passed",
+                                             "seq": None, "freshness": "stale"}
+
+
+@pytest.mark.anyio
+async def test_delivery_detects_manual_changes_since_actual_test(repo: Path, tmp_path: Path) -> None:
+    command = f'"{sys.executable}" -m pytest --version'
+    rt = Runtime(tmp_path / "data", lambda: Scripted([[call("run_command", command=command)], ["测试结束"]]), shell=SHELL)
+    try:
+        sid = rt.create(str(repo), mode="auto").id
+        async for e in rt.run(sid, "执行测试"):
+            if e["type"] == "turn_end":
+                break
+        tests = (await rt.delivery(sid, with_ci=False))["tests"]
+        assert tests["ok"] and tests["freshness"] == "current"
+
+        # 提交并不改变工作区。手动编辑后才需要重新跑。
+        git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-qm", "保持内容")
+        assert (await rt.delivery(sid, with_ci=False))["tests"]["freshness"] == "current"
+        (repo / "README.md").write_text("# 新版本的说明\n", encoding="utf-8")
+        assert (await rt.delivery(sid, with_ci=False))["tests"]["freshness"] == "stale"
+        git(repo, "add", "README.md")
+        git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "更改说明")
+        assert (await rt.delivery(sid, with_ci=False))["tests"]["freshness"] == "stale"
+    finally:
+        await rt.shutdown()
+
+
+def test_delivery_pr_verifies_current_branch_and_fork(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git(repo, "switch", "-qc", "topic/cart")
+    git(repo, "remote", "add", "upstream", "https://github.com/Acme/cart.git")
+    git(repo, "remote", "add", "origin", "git@github.com:Contributor/cart.git")
+    monkeypatch.setattr(acceptance.shutil, "which", lambda _name: None)
+    log = [{"type": "user", "text": "参考 https://github.com/Acme/cart/pull/7"},
+           {"type": "assistant", "text": "也可以看 https://github.com/Acme/cart/pull/8"}]
+    asked = []
+
+    def fetch(url: str) -> Any:
+        asked.append(url)
+        if "head=contributor%3Atopic%2Fcart" in url and "/acme/cart/pulls?" in url:
+            return [
+                {"html_url": "https://github.com/Acme/cart/pull/7",
+                 "head": {"ref": "other", "repo": {"full_name": "Contributor/cart"}}},
+                {"html_url": "https://github.com/Acme/cart/pull/8",
+                 "head": {"ref": "topic/cart", "repo": {"full_name": "Someone/cart"}}},
+                {"html_url": "https://github.com/Acme/cart/pull/9",
+                 "head": {"ref": "topic/cart", "repo": {"full_name": "Contributor/cart"}}},
+            ]
+        if url.endswith("/pulls/9"):
+            return {"head": {"sha": "abc"}, "state": "open"}
+        if url.endswith("/commits/abc/check-runs"):
+            return {"check_runs": []}
+        return []
+
+    offline = acceptance.card(repo, log, None, with_ci=False, fetch=fetch)
+    assert offline["pr"] is None and offline["pr_lookup"] and not asked
+    online = acceptance.card(repo, log, None, fetch=fetch)
+    assert online["pr"]["number"] == 9 and online["ci"]["state"] == "none"
+    assert acceptance.card(repo, log, None, fetch=lambda _: [])["pr"] is None
+    assert acceptance.card(repo, log, {"branch": "another-task"}, fetch=fetch)["pr"] is None
 
 
 def test_ci_from_public_api_when_gh_is_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

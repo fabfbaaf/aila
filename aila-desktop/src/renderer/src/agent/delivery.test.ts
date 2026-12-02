@@ -61,13 +61,20 @@ describe('交付卡', () => {
   it('概况：文件数、加删行数、测试和 CI', () => {
     const c = card({
       changes: { files: [{ path: 'a', added: 3, deleted: 1, diff: '', untracked: false }, { path: 'b', added: null, deleted: null, diff: '', untracked: false }], base: 'HEAD', note: '' },
-      tests: { command: 'pytest', ok: false, tail: '' },
+      tests: { command: 'pytest', ok: false, tail: '', freshness: 'current' },
       ci: { state: 'pending', checks: [], source: 'api' }
     })
     expect(brief(c)).toEqual({ files: 2, added: 3, deleted: 1, tests: 'fail', ci: 'pending' })
     expect(hasDelivery(c)).toBe(true)
     expect(hasDelivery(card())).toBe(false)
     expect(hasDelivery(null)).toBe(false)
+  })
+
+  it('历史通过和过期结果不会给当前改动标绿', () => {
+    const tests = { command: 'pytest', ok: true, tail: '1 passed' }
+    expect(brief(card({ tests })).tests).toBe('unverified')
+    expect(brief(card({ tests: { ...tests, freshness: 'stale' } })).tests).toBe('stale')
+    expect(brief(card({ tests: { ...tests, freshness: 'current' } })).tests).toBe('pass')
   })
 
   it('主进程只转发像样的验收', () => {

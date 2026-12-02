@@ -38,6 +38,7 @@ import acp
 from acp import schema
 
 from ..confirm import Confirmations
+from .acceptance import test_command, workspace_stamp
 from .localagents import ENGINES, AdapterMissing, LocalAgentError, account_home, account_provider, install_adapters, launch
 from .permissions import Policy
 from .session import Event, Session
@@ -537,8 +538,10 @@ class ExternalAgent:
         name = TOOL_NAMES.get(kind, "run_command" if kind == "execute" else "tool")
         args = _tool_args(name, update, self.root)
         raw = getattr(update, "raw_input", None)
+        snapshot = workspace_stamp(self.root) if name == "run_command" and test_command(args.get("command")) else None
         self._tools[call_id] = {"name": name, "kind": kind, "title": title, "full_title": str(getattr(update, "title", "") or ""),
-                                "args": args, "output": "", "diffs": [], "raw": raw if isinstance(raw, dict) else None}
+                                "args": args, "output": "", "diffs": [], "raw": raw if isinstance(raw, dict) else None,
+                                "test_snapshot": snapshot}
         self._emit(self._flush([{"id": call_id, "name": name, "arguments": json.dumps(args, ensure_ascii=False)}]))
         self._emit({"type": "tool_start", "id": call_id, "name": name, "status": title[:120] or self.engine.title})
         self._collect(call_id, update)
@@ -585,6 +588,8 @@ class ExternalAgent:
             code = info.get("exit_code")
             head = f"退出码 {code}" if code is not None else ("做完了" if ok else "没成功")
             event.update({"content": f"{head}\n{info['output'].strip()}", "exit_code": code})
+            if info.get("test_snapshot"):
+                event["test_snapshot"] = info["test_snapshot"]
         else:
             event["content"] = (info["output"].strip() or info["title"] or ("做完了" if ok else "没成功"))[:MAX_OUTPUT]
         return event

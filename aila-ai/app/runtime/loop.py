@@ -28,6 +28,7 @@ from typing import Any
 
 from ..confirm import Confirmations
 from ..llm import CoderModel, Reasoning, ToolCall, Usage, classify_error
+from .acceptance import test_command, workspace_stamp
 from .permissions import Policy
 from .prompt import SYSTEM_PROMPT
 from .session import Event, Session
@@ -371,6 +372,9 @@ class Agent:
 
     async def _execute(self, call: ToolCall, tool: CodingTool, args: dict[str, Any]) -> Outcome:
         t0 = time.perf_counter()
+        snapshot = None
+        if self.session.kind == "project" and call.name == "run_command" and test_command(args.get("command")):
+            snapshot = await asyncio.to_thread(workspace_stamp, self.tools.ws.root)
         try:
             outcome = await tool.run(args)
         except asyncio.CancelledError:
@@ -381,6 +385,8 @@ class Agent:
             log.exception("工具 %s 出错", call.name)
             outcome = Outcome(f"工具出错了（{type(err).__name__}：{err}）", ok=False)
         outcome.extra["seconds"] = round(time.perf_counter() - t0, 3)  # 执行轨迹用
+        if snapshot and "exit_code" in outcome.extra:
+            outcome.extra["test_snapshot"] = snapshot
         return outcome
 
     async def _finish_tool(self, call: ToolCall, args: dict[str, Any], outcome: Outcome) -> list[Event]:

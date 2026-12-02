@@ -519,6 +519,37 @@ describe('换界面语言', () => {
 })
 
 describe('一句话开任务', () => {
+  it('新任务详情加载失败时保留草稿，重试原任务且不会向旧项目发消息', async () => {
+    const old = { ...summary(), running: false, events: 2 }
+    const created = { ...old, id: 'new-failed', cwd: 'D:/work/shop' }
+    vi.mocked(fixture.source.list).mockResolvedValue([old, created])
+    vi.mocked(fixture.source.create).mockResolvedValue(created)
+    let failNew = true
+    vi.mocked(fixture.source.get).mockImplementation(async (sid) => {
+      if (sid === created.id && failNew) throw new Error('暂时读不到刚开的任务')
+      const start = { type: 'start', seq: 0, mode: 'ask' }
+      return sid === created.id ? { ...created, events: [start] } :
+        { ...old, events: [start, { type: 'turn_end', seq: 1, t: 1, reason: 'done' }] }
+    })
+    await debug.open(old.id)
+    await settle()
+    byClass(root, 'new').props.onClick()
+    await settle()
+    const picker = byClass(root, 'picker')
+    byClass(picker, 'goal').props['onUpdate:modelValue']('@shop 新项目的工作')
+    await settle()
+    await byClass(picker, 'start-new').props.onClick()
+    await settle()
+    expect(fixture.source.get).toHaveBeenCalledWith(created.id)
+    expect(fixture.source.send).not.toHaveBeenCalled()
+    expect(viewText(picker)).toContain('重试打开任务')
+    failNew = false
+    await byClass(picker, 'start-new').props.onClick()
+    await settle()
+    expect(fixture.source.create).toHaveBeenCalledTimes(1)
+    expect(fixture.source.send).toHaveBeenCalledTimes(1)
+    expect(fixture.source.send).toHaveBeenCalledWith(created.id, '新项目的工作')
+  })
   it('写下要做什么、打 @项目名 选项目，回车就开任务并把这句话发出去（@ 去掉）', async () => {
     const other = { ...summary(), id: 's2', cwd: 'D:/work/shop', title: '别的任务', running: false }
     vi.mocked(fixture.source.list).mockResolvedValue([summary(), other])
