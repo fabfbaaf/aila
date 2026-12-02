@@ -134,6 +134,7 @@ import type { LifeState } from '../shared/studio'
 import { createMainLog } from './mainLog'
 import { characterMenu, type MenuAction, type MenuNode } from './characterMenu'
 import { IdSet, OffRecord } from './offRecord'
+import { TtsBackoff } from './ttsBackoff'
 import { randomUUID } from 'node:crypto'
 import { cleanChatMemoryOp } from '../shared/memoryChip'
 
@@ -1072,14 +1073,25 @@ function isStoredMessage(m: unknown): m is StoredMessage {
 
 // ---------- 语音合成：和对话一样由主进程转发 ----------
 
-async function synthesize(text: string): Promise<ArrayBuffer | null> {
+/** 语音合成用不了（503）时先停一会儿，不每句都去要（main/ttsBackoff.ts） */
+const ttsBackoff = new TtsBackoff()
+
+/** 返回 null 就是这句不念、只显示文字。preview：设置页的「试听」，不跳过、用不了要报出来 */
+async function synthesize(text: string, preview = false): Promise<ArrayBuffer | null> {
+  if (ttsBackoff.paused() && !preview) return null
   const res = await fetch(`${AI_URL}/tts`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ text })
   })
   if (res.status === 204) return null
+  if (res.status === 503) {
+    ttsBackoff.unavailable() // 语音模型没下载、没装好：一分钟内的句子都只显示文字
+    if (preview) throw new Error('语音合成返回 503')
+    return null
+  }
   if (!res.ok) throw new Error(`语音合成返回 ${res.status}`)
+  ttsBackoff.ok()
   return res.arrayBuffer()
 }
 
@@ -1204,7 +1216,7 @@ function registerIpc(): void {
       return null
     }
   })
-  ipcMain.handle('tts:synthesize', (_e, text: string) => synthesize(text))
+  ipcMain.handle('tts:synthesize', (_e, text: string, preview?: unknown) => synthesize(text, preview === true))
   ipcMain.handle('voice:warmup', (_e, parts: unknown) => {
     const p = (parts ?? {}) as { tts?: unknown; ears?: unknown }
     return voiceWarmup({ tts: p.tts === true, ears: p.ears === true })
