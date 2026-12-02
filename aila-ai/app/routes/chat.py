@@ -150,7 +150,8 @@ async def memory_context(req: ChatRequest, embedder: Any, store: MemoryStore | N
     except Exception as err:  # 记忆库坏了也照常聊天：退回到不查库的挑法
         log.warning("记忆库读不了：%s", err)
         context = await asyncio.to_thread(chat_context, None, memories, query, embedder, now)
-    context += await asyncio.to_thread(past_context, memories, req.messages[-1].content, embedder)
+    # 最新一句可能带图（文字和图的分段）：只拿文字去比
+    context += await asyncio.to_thread(past_context, memories, as_text(req.messages[-1].content), embedder)
     # 日期是第一行，认识多久、她自己这边接在它后面
     first, _, rest = context.partition("\n")
     extra = [bond_note(req.bond.days, req.bond.talks)] if req.bond is not None else []
