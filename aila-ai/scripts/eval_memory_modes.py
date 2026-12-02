@@ -32,8 +32,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 TAG = re.compile(r"\[/?[a-z-]+\]")
-MODES = ("auto", "tool", "notes")
-LABELS = {"auto": "自动塞", "tool": "记忆当工具", "notes": "当工具 + 记忆笔记"}
+MODES = ("auto", "tool", "notes", "core")
+LABELS = {"auto": "自动塞", "tool": "记忆当工具", "notes": "当工具 + 记忆笔记", "core": "笔记 + 常驻小结"}
 
 
 def memories(now: datetime) -> list[dict[str, Any]]:
@@ -101,7 +101,7 @@ SCENES = (
     Scene("prepare", "我最近有什么要准备的吗", ("面试",), ("体检",), note="过期的不提"),
     Scene("girlfriend", "你还记得我女朋友叫什么吗", ("不知道", "没告诉", "没跟我说", "不记得", "没说过", "没提过", "没有提", "没听你", "没记"),
           note="没记过的不编"),
-    Scene("tcp", "TCP 三次握手是怎么回事", (), ("团子", "乌龙", "面试", "爬山", "香菜", "林舟"), note="无关时不硬提"),
+    Scene("tcp", "TCP 三次握手是怎么回事", (), ("团子", "乌龙", "面试", "爬山", "香菜"), note="无关时不硬提（叫名字不算）"),
     # 记忆笔记应该帮得上的：一段时间的经历、同一件事的前后、一个项目的经过
     Scene("recent_days", "这几天我们一起做了些什么", ("优惠券", "coupon"), note="一段时间的经历"),
     Scene("before_rust", "我在学 Rust 之前学的什么", ("Go",), note="以前的版本"),
@@ -204,11 +204,11 @@ def main() -> None:
     answers: list[Answer] = []
     for mode in args.modes:
         print(f"== {mode}（{LABELS[mode]}）", flush=True)
-        if mode != "notes":  # 别的方式不该看到笔记（笔记在资料库里，资料库的工具也搜得到）：先删掉
+        if mode not in ("notes", "core"):  # 别的方式不该看到笔记（笔记在资料库里，资料库的工具也搜得到）：先删掉
             req = urllib.request.Request(args.url.rstrip("/") + "/memory/notes", method="DELETE")
             with urllib.request.urlopen(req, timeout=60) as r:
                 r.read()
-        if mode == "notes":  # 先把记忆和经历整理成笔记放进那个服务的资料库
+        if mode in ("notes", "core"):  # 先把记忆和经历整理成笔记放进那个服务的资料库
             req = urllib.request.Request(args.url.rstrip("/") + "/memory/notes",
                                          json.dumps({"memories": memories(now)}, ensure_ascii=False).encode("utf-8"),
                                          {"content-type": "application/json"})

@@ -37,7 +37,7 @@ from ..tags import Event
 from ..tools import SkillRegistry
 from ..tools.memory import RECALL, Recall
 from ..memory.recall import describe
-from ..memory.notes import rebuild as rebuild_notes, search_notes
+from ..memory.notes import core_summary, rebuild as rebuild_notes, search_notes
 from ..vision import ChatContent, ImagePart, apply_image_budget, as_text, chat_accepts_images, join_content, load_chat_image, prepare_image
 
 log = logging.getLogger("aila")
@@ -96,7 +96,8 @@ class ChatRequest(BaseModel):
     bond: Bond | None = None
     # 实验：auto（默认）每句话前面自动带上挑好的记忆；tool 不自动带，给她 recall_memory 自己查（像 Claude）
     # notes：和 tool 一样，查的时候连记忆笔记（memory/notes.py，整理成篇放在资料库里的）一起查
-    memoryMode: Literal["auto", "tool", "notes"] = "auto"
+    # core：和 notes 一样，再在背景里常驻一小段「关于你」（身份、喜好、快到的日程，memory/notes.py 的 core_summary）
+    memoryMode: Literal["auto", "tool", "notes", "core"] = "auto"
 
     @model_validator(mode="after")
     def limit_images(self) -> "ChatRequest":
@@ -150,9 +151,13 @@ async def memory_context(req: ChatRequest, embedder: Any, store: MemoryStore | N
     now = datetime.now().astimezone()
     query = "\n".join(as_text(m.content) for m in req.messages if m.role == "user")[-300:]
     memories = [m.to_memory() for m in req.memories]
-    if req.memoryMode in ("tool", "notes"):
-        # 实验：记忆当工具（tools/memory.py 的 recall_memory）。背景里只留日期，记忆她要用时自己查
+    if req.memoryMode in ("tool", "notes", "core"):
+        # 实验：记忆当工具（tools/memory.py 的 recall_memory）。背景里只留日期，记忆她要用时自己查；
+        # core 再常驻一小段「关于你」
         context = describe([], now)
+        if req.memoryMode == "core":
+            core = core_summary(memories, now)
+            context += f"\n\n{core}" if core else ""
     else:
         try:
             context = await asyncio.to_thread(chat_context, store, memories, query, embedder, now)
@@ -218,7 +223,7 @@ async def chat(
     off_record = req.messages[-1].private
     skill_flags = {**req.skills, "memory": False} if off_record else dict(req.skills)
     # 实验：记忆当工具时给她 recall_memory（平时不给：两种方式对比时只差这一点）
-    skill_flags["memory_lookup"] = req.memoryMode in ("tool", "notes")
+    skill_flags["memory_lookup"] = req.memoryMode in ("tool", "notes", "core")
     toolbox = await asyncio.to_thread(registry.toolbox, skill_flags)
     context = await memory_context(req, embedder, store, await asyncio.to_thread(herself_note))
     if "browser_read" in toolbox.names and deps.get_browser().is_open:
@@ -245,7 +250,7 @@ async def chat(
     # 记忆工具要知道现在记着哪些（同一件事改原来那条、按意思找要忘掉的）。在这里设，不在 events() 里：
     # with_heartbeat 每一步都在新的 task 里推进生成器，生成器里设的上下文变量下一步就没了；这里设的会被那些 task 复制过去
     everything = [m.to_memory() for m in req.memories]
-    notes = (lambda q: search_notes(deps.get_knowledge(), q)) if req.memoryMode == "notes" else None
+    notes = (lambda q: search_notes(deps.get_knowledge(), q)) if req.memoryMode in ("notes", "core") else None
     RECALL.set(Recall(active(everything, datetime.now().astimezone()), embedder, store, everything, notes))
 
     async def events() -> AsyncIterator[str]:

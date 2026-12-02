@@ -121,3 +121,26 @@ def search_notes(kb: Any, query: str, k: int = 3) -> list[str]:
     """在笔记里找和这句话相关的几段（给 recall_memory 用）"""
     return [f"《{h.document.removeprefix(PREFIX).removesuffix('.md')}》{h.heading}：{h.text}"
             for h in kb.search(query, k, project_id=NOTES_SCOPE)]
+
+
+# ---------- 常驻的一小段「关于你」（memoryMode="core"） ----------
+#
+# 记忆当工具时，不爱调工具的模型（DeepSeek）问到「喝点什么」「外卖要注意什么」这种要看你喜好的建议，常常不查就答。
+# 所以把最基本的一小段一直放在背景里（Claude 也是这样：一段记忆摘要常驻，细节再查）：身份、喜好、快到的日程，只要现在的。
+# 以前的版本、经历、项目这些量大、又不是每句话都用得上的，还是她自己查（recall_memory，连笔记一起）。
+
+CORE_KINDS = ("profile", "event", "preference")
+CORE_LIMIT = 30
+
+
+def core_summary(memories: list[Memory], now: datetime, limit: int = CORE_LIMIT) -> str:
+    """背景里常驻的那一小段：身份 → 快到的日程（按日子先后）→ 喜好，最多 limit 条，敏感的不放"""
+    alive = [m for m in active(memories, now) if m.kind in CORE_KINDS and not sensitive_reason(m.content)]
+    profile = [m for m in alive if m.kind == "profile"]
+    events = sorted((m for m in alive if m.kind == "event"), key=lambda m: m.expires_at or now)
+    prefs = [m for m in alive if m.kind == "preference"]
+    picked = (profile + events + prefs)[:limit]
+    if not picked:
+        return ""
+    lines = [f"- {m.content}" + (f"（到 {_day(m.expires_at)}）" if m.kind == "event" and m.expires_at else "") for m in picked]
+    return "你记得的关于用户的基本情况（常驻；以前的事、你们做过的事、项目细节要用 recall_memory 查）：\n" + "\n".join(lines)

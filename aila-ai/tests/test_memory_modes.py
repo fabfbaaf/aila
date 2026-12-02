@@ -73,3 +73,13 @@ def test_lookup_finds_past_versions_when_asked_about_the_past() -> None:
     chat(model, "我以前住哪来着", "tool")
     result = next(m for m in model.seen[1][0] if m.get("role") == "tool")
     assert "南京" in str(result["content"])
+
+
+def test_core_mode_keeps_a_short_summary_and_still_lets_her_look_up() -> None:
+    """常驻一小段：身份、喜好在背景里（不爱调工具的模型也知道你不吃香菜）；以前的版本不在，要她自己查"""
+    model = Spy()
+    chat(model, "晚饭点外卖要注意什么", "core")
+    messages, tools = model.seen[0]
+    background = str(messages[-1]["content"])
+    assert "不吃香菜" in background and "团子" in background and "recall_memory" in tools
+    assert "南京" not in background  # 以前的版本不常驻
