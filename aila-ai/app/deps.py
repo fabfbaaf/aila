@@ -375,7 +375,8 @@ def get_registry() -> SkillRegistry:
     log.info("联网搜索：%s", search.name if search else "关掉了（只能读用户给的链接）")
     registry = SkillRegistry([
         web_skill(http_client, search), knowledge_skill(get_knowledge()), code_skill(get_code_projects()),
-        browser_skill(), browse_skill(get_browser()), coding_skill(lambda: get_runtime()), reminder_skill(), memory_skill(),
+        browser_skill(), browse_skill(get_browser(), settings.data_dir / "browser-sites.json"),
+        coding_skill(lambda: get_runtime()), reminder_skill(), memory_skill(),
         computer_skill(), computer_task_skill(lambda: get_runtime()), x_browser_skill(get_browser()),
         guide_skill(lambda: get_runtime()), chat_search_skill(get_chat_index),
         tasks_skill(lambda: get_runtime(), _phone_can_answer, desktop_jpeg),

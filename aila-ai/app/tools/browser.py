@@ -11,12 +11,14 @@
 import asyncio
 import webbrowser
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from ..browser import BrowserError, BrowserSession, click_needs_confirm, short_url, submit_needs_confirm
 from ..browser.snapshot import Element
 from . import APPROVED, Skill, Tool, ToolError
+from .browser_sites import browser_site_tool
 
 MAX_URL_CHARS = 2000
 MAX_TYPE_CHARS = 2000
@@ -75,7 +77,7 @@ def browser_skill(open_url: Callable[[str], bool] = webbrowser.open) -> Skill:
 REF = {"type": "integer", "description": "元素编号（看网页时列出的 [编号]）"}
 
 
-def browse_skill(session: BrowserSession) -> Skill:
+def browse_skill(session: BrowserSession, sites_path: Path | None = None) -> Skill:
     def ref_of(args: dict[str, Any]) -> int | None:
         try:
             return int(args.get("ref"))  # type: ignore[arg-type]
@@ -225,6 +227,8 @@ def browse_skill(session: BrowserSession) -> Skill:
             "browser_back", "返回上一页。", {"type": obj, "properties": {}}, wrap(back), lambda _: "正在返回上一页",
         ),
     ]
+    if sites_path is not None:
+        tools.append(browser_site_tool(session, sites_path))
     return Skill(
         "browse", "网页操作",
         "她用自己的浏览器窗口去网页上办事：搜索、点链接、填表（点按钮、提交表单前会先问你；密码之类不碰）", tools,
