@@ -1,6 +1,17 @@
 // 任务队列、原生会话和多仓库工作区。
 export const EN15: Record<string, string> = {
   '查看原话 {n}': 'View original message {n}',
+  '框出目标的窗口截图': 'Screenshot of the window with the target outlined',
+  '这个窗口里接下来都不用问': 'Continue in this window without asking',
+  '最近的电脑操作': 'Recent desktop actions',
+  '正在读取电脑操作记录……': 'Loading desktop actions…',
+  '操作记录暂时读不到。': 'Could not load desktop actions.',
+  '还没有电脑操作记录。': 'No desktop actions yet.',
+  '点击': 'Click',
+  '输入文字': 'Type text',
+  '按键': 'Press a key',
+  '滚动': 'Scroll',
+  '打开应用': 'Open app',
   "最近一轮联调命令": "Latest integration commands",
   "命令超时": "Command timed out",
   "退出码 {code}": "Exit code {code}",

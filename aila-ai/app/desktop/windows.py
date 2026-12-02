@@ -1,0 +1,74 @@
+"""每次对话单独跑 Windows UI Automation，命令只通过结构化参数传给固定脚本。"""
+
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+SCRIPT = Path(__file__).with_name("windows.ps1")
+
+
+class DesktopUnavailable(Exception):
+    pass
+
+
+class WindowsDesktop:
+    def __init__(self) -> None:
+        self.process: asyncio.subprocess.Process | None = None
+        self.lock = asyncio.Lock()
+        self.disconnected = False
+
+    async def call(self, operation: str, **args: Any) -> Any:
+        async with self.lock:
+            return await self._call(operation, **args)
+
+    async def _call(self, operation: str, **args: Any) -> Any:
+        if self.disconnected:
+            raise DesktopUnavailable("Windows 界面助手没有返回，操作已停止。")
+        if self.process is None:
+            if sys.platform != "win32":
+                raise DesktopUnavailable("操作电脑只支持 Windows。")
+            executable = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+            try:
+                self.process = await asyncio.create_subprocess_exec(
+                    str(executable), "-NoProfile", "-NonInteractive", "-Sta", "-Command",
+                    "& ([ScriptBlock]::Create([IO.File]::ReadAllText($env:AILA_DESKTOP_SCRIPT)))",
+                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                    creationflags=0x08000000, limit=8 * 1024 * 1024,
+                    env={**os.environ, "AILA_DESKTOP_SCRIPT": str(SCRIPT)},
+                )
+            except OSError as err:
+                raise DesktopUnavailable("启动 Windows 界面助手失败。") from err
+        process = self.process
+        assert process.stdin is not None and process.stdout is not None
+        try:
+            async with asyncio.timeout(20):
+                process.stdin.write(json.dumps({"op": operation, **args}, ensure_ascii=True).encode("ascii") + b"\n")
+                await process.stdin.drain()
+                data = await process.stdout.readline()
+                reply = json.loads(data)
+        except asyncio.CancelledError:
+            # 没读到返回的那次调用不能留给下一次，否则请求和答复会错位。
+            self.disconnected = True
+            await self.close()
+            raise
+        except (ValueError, OSError, TimeoutError) as err:
+            self.disconnected = True
+            await self.close()
+            raise DesktopUnavailable("Windows 界面助手没有返回，操作已停止。") from err
+        if not reply.get("ok"):
+            if reply.get("reason") == "stopped":
+                return {"stopped": True}
+            raise DesktopUnavailable("目标窗口或控件变了，没能执行。重新查看窗口再试。")
+        return reply.get("data")
+
+    async def close(self) -> None:
+        process, self.process = self.process, None
+        if process is not None and process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+            await process.wait()

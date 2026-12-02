@@ -7,6 +7,7 @@
 import { t } from '../../i18n'
 import { computed, onActivated, onMounted, ref } from 'vue'
 import type { SkillInfo } from '../../../../shared/cloud'
+import type { DesktopActionRow } from '../../../../shared/chat'
 import type { ScreenStatus } from '../../../../shared/settings'
 import { bridge } from '../../platform/bridge'
 import { store } from '../store'
@@ -20,6 +21,22 @@ const api = bridge!
 const skills = ref<SkillRow[] | null>(null)
 const loaded = ref(false)
 const screen = ref<ScreenStatus | null>(null)
+const desktopActions = ref<DesktopActionRow[] | null>(null)
+const loadingActions = ref(false)
+const actionsUnavailable = ref(false)
+
+async function readActions(): Promise<void> {
+  if (loadingActions.value) return
+  loadingActions.value = true
+  try {
+    desktopActions.value = await api.desktopActions()
+    actionsUnavailable.value = desktopActions.value === null
+  } catch {
+    actionsUnavailable.value = true
+  } finally {
+    loadingActions.value = false
+  }
+}
 
 async function load(): Promise<void> {
   const [list, status] = await Promise.all([api.skillsList(), api.screenStatus()])
@@ -82,6 +99,18 @@ onActivated(load)
         {{ tool.name }}{{ tool.risk === 'mixed' ? t(' · 有时要你确认') : tool.risk !== 'read' ? t(' · 要你确认') : '' }}
       </span>
     </div>
+    <details v-if="s.id === 'desktop_elements'" class="desktop-actions" @toggle="($event.target as HTMLDetailsElement).open && readActions()">
+      <summary>{{ t('最近的电脑操作') }}</summary>
+      <p v-if="loadingActions" class="hint" role="status">{{ t('正在读取电脑操作记录……') }}</p>
+      <p v-else-if="actionsUnavailable" class="hint" role="status">{{ t('操作记录暂时读不到。') }} <button type="button" class="link" @click="readActions">{{ t('重试') }}</button></p>
+      <p v-else-if="desktopActions?.length === 0" class="hint" role="status">{{ t('还没有电脑操作记录。') }}</p>
+      <ol v-else-if="desktopActions" class="action-log">
+        <li v-for="(row, i) in desktopActions" :key="`${row.at}-${i}`">
+          <time :datetime="row.at">{{ new Date(row.at).toLocaleString() }}</time>
+          {{ t(row.action) }} · {{ [row.app, row.window, row.element].filter(Boolean).join(' · ') }}
+        </li>
+      </ol>
+    </details>
   </div>
 
   <div class="card skill">
@@ -119,6 +148,25 @@ onActivated(load)
 
 .tools {
   margin-top: 8px;
+}
+
+.desktop-actions {
+  margin-top: 12px;
+}
+
+.desktop-actions summary {
+  cursor: pointer;
+}
+
+.action-log {
+  display: grid;
+  gap: 5px;
+  padding-inline-start: 20px;
+  overflow-wrap: anywhere;
+}
+
+.action-log time {
+  font-variant-numeric: tabular-nums;
 }
 
 .section-title {

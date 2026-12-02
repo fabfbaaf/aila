@@ -1,6 +1,6 @@
 /** 对话全文用于记录，口播片段和标签走原有的语音、打字队列。 */
 import { cleanSteps, MAX_STEPS, type ChatStep } from '../../../shared/steps'
-import { MAX_CHAT_IMAGES, pictureNote, type ChatContentPart, type ChatErrorCode, type ChatEvent, type ChatMessage, type ChatPicture, type ConfirmAsk, type Emotion, type Gesture, type LiveReply } from '../../../shared/chat'
+import { desktopPreview, MAX_CHAT_IMAGES, pictureNote, type ChatContentPart, type ChatErrorCode, type ChatEvent, type ChatMessage, type ChatPicture, type ConfirmAsk, type Emotion, type Gesture, type LiveReply } from '../../../shared/chat'
 import type { RemoteChanges, StoredMessage } from '../../../shared/cloud'
 import type { Mouth } from '../avatar/types'
 import type { Behavior } from '../behavior/Behavior'
@@ -189,14 +189,14 @@ export class Conversation {
   }
 
   /** 用户回答了确认（点按钮，或者打字、说话被认出是在回答）。没有在等确认时返回 false */
-  answer(approved: boolean): boolean {
+  answer(approved: boolean, remember = false): boolean {
     const ask = this.ask
     if (!ask) return false
     this.endedAsks.add(ask.id)
     this.setAsk(null)
     if (approved) this.behavior.gesture('nod')
     this.behavior.setThinking(true) // 等结果：同意了要去执行，不同意她也要回一句
-    void this.transport.confirm(ask.id, approved).then((ok) => {
+    void this.transport.confirm(ask.id, approved, remember && ask.rememberWindow === true).then((ok) => {
       if (!ok) console.warn('[chat] 这个确认已经结束了', ask.id)
     })
     return true
@@ -627,7 +627,9 @@ export class Conversation {
         this.queueGestures(this.lastTextSpoken)
         this.onEvent({ type: 'action', name: 'tilt' })
         this.onEvent({ type: 'text', text: lines.confirmAsk(ev.action) })
-        const ask: Item = { kind: 'ask', ask: { id: ev.id, skill: ev.skill, action: ev.action, detail: ev.detail } }
+        const image = desktopPreview(ev.image)
+        const ask: Item = { kind: 'ask', ask: { id: ev.id, skill: ev.skill, action: ev.action, detail: ev.detail,
+          ...(image ? { image } : {}), ...(ev.rememberWindow === true ? { rememberWindow: true } : {}) } }
         if (this.voiced) {
           this.closeSentence(true)
           this.sentences.push({ items: [ask], text: '', audio: null, requested: true })

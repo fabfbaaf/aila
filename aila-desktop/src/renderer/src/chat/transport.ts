@@ -10,7 +10,7 @@ export interface ChatStream {
 export interface ChatTransport {
   start(messages: ChatMessage[], onEvent: (ev: ChatEvent) => void): ChatStream
   /** 回答她的确认；false 表示这个确认已经结束了 */
-  confirm(id: string, approved: boolean): Promise<boolean>
+  confirm(id: string, approved: boolean, remember?: boolean): Promise<boolean>
   /** 一句话转语音，返回 WAV；没有能念的内容时返回 null，服务不可用时抛错 */
   synthesize(text: string): Promise<ArrayBuffer | null>
   /** 提前加载语音模型（AI 服务启动时不加载） */
@@ -44,7 +44,7 @@ function desktopTransport(api: AilaApi): ChatTransport {
         }
       }
     },
-    confirm: (id, approved) => api.chatConfirm(id, approved),
+    confirm: (id, approved, remember) => api.chatConfirm(id, approved, remember),
     synthesize: (text) => api.synthesize(text),
     warmup: (parts) => void api.voiceWarmup(parts),
     // WebSocket 不受跨域限制，CSP 也允许 ws:，渲染层直接连；服务端会检查 Origin
@@ -61,7 +61,7 @@ function webTransport(): ChatTransport {
       void streamChat('/ai', messages, controller.signal, onEvent)
       return { cancel: () => controller.abort() }
     },
-    confirm: (id, approved) => answerConfirm('/ai', id, approved),
+    confirm: (id, approved, remember) => answerConfirm('/ai', id, approved, remember),
     warmup: (parts) =>
       void fetch('/ai/voice/warmup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(parts) }).catch(
         () => undefined

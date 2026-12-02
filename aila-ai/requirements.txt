@@ -25,6 +25,7 @@ playwright>=1.50
 # 看屏幕找报错：截图、本地文字识别（模型随安装包自带）
 mss>=9.0
 rapidocr_onnxruntime>=1.4
+# Windows 桌面操作通过系统自带的 .NET Framework UIAutomationClient 和 WinForms，无需 Python 扩展。
 # 代码库：按函数解析代码（各语言的语法随安装包自带）
 tree-sitter>=0.25
 tree-sitter-python>=0.25

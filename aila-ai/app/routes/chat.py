@@ -253,6 +253,7 @@ async def chat(
 class ConfirmAnswer(BaseModel):
     id: str = Field(min_length=1, max_length=64)
     approved: bool
+    remember: bool = False
 
 
 class OcrIn(BaseModel):
@@ -309,9 +310,17 @@ async def chat_ocr(req: OcrIn) -> dict[str, str]:
 @router.post("/chat/confirm")
 async def chat_confirm(ans: ConfirmAnswer, confirms: Confirmations = Depends(get_confirmations)) -> dict[str, bool]:
     """用户对工具确认的回答（桌面端的「好 / 不要」）。要在事件循环里执行，所以是 async"""
-    if not confirms.answer(ans.id, ans.approved):
+    if not confirms.answer(ans.id, ans.approved, ans.remember):
         raise HTTPException(status_code=404, detail="这个确认已经结束了")
     return {"ok": True}
+
+
+@router.get("/desktop/actions")
+async def desktop_actions() -> list[dict[str, str]]:
+    """桌面端设置回看近 30 步，仅返回动作和已打码的窗口信息。"""
+    from ..desktop.session import recent_actions
+
+    return await asyncio.to_thread(recent_actions, deps.settings.data_dir / "desktop-actions.jsonl")
 
 
 class ExtractMessage(ChatMessage):

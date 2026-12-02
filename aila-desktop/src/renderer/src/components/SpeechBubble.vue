@@ -34,6 +34,7 @@ watch(
           </template>
           <template v-else>{{ ask.detail }}</template>
         </div>
+        <img v-if="ask.image" class="desktop-preview" :src="ask.image" :alt="t('框出目标的窗口截图')" />
         <div v-if="ask.note" class="note">{{ ask.note }}</div>
         <div class="buttons">
           <button
@@ -57,6 +58,7 @@ watch(
 </template>
 
 <style scoped>
+.desktop-preview { display: block; max-width: 100%; max-height: 140px; object-fit: contain; margin-block: 6px; }
 .bubble {
   position: relative;
   display: flex;

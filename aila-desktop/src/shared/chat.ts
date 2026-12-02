@@ -57,6 +57,16 @@ export interface ConfirmAsk {
   /** 要做的事，她会问「要我{action}吗？」 */
   action: string
   detail: string
+  image?: string
+  rememberWindow?: boolean
+}
+
+export interface DesktopActionRow {
+  at: string
+  action: string
+  app: string
+  window: string
+  element: string
 }
 
 export type ConfirmResult = 'approved' | 'rejected' | 'timeout'
@@ -81,14 +91,21 @@ export interface LiveReply {
 const LIVE_PHASES = new Set(['waiting', 'streaming', 'done', 'error'])
 const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '')
 
+export function desktopPreview(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length <= 1_000_000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
+    ? value : undefined
+}
+
 /** 主进程转发之前检查一遍（只认这些字段，长度有上限） */
 export function cleanLive(raw: unknown): LiveReply | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
   if (typeof r.phase !== 'string' || !LIVE_PHASES.has(r.phase)) return null
   const a = r.ask as Record<string, unknown> | null | undefined
+  const image = desktopPreview(a?.image)
   const ask = a && typeof a === 'object' && typeof a.id === 'string' && a.id
-    ? { id: str(a.id, 64), skill: str(a.skill, 40), action: str(a.action, 200), detail: str(a.detail, 4000) }
+    ? { id: str(a.id, 64), skill: str(a.skill, 40), action: str(a.action, 200), detail: str(a.detail, 4000),
+        ...(image ? { image } : {}), ...(a.rememberWindow === true ? { rememberWindow: true } : {}) }
     : null
   return { phase: r.phase as LiveReply['phase'], text: str(r.text, 60_000), status: str(r.status, 200), error: str(r.error, 500), ask, ...(Array.isArray(r.steps) && r.steps.length ? { steps: cleanSteps(r.steps) } : {}) }
 }
@@ -163,12 +180,12 @@ export function parseChatEvent(data: string): ChatEvent | null {
 }
 
 /** 回答一次确认。返回 false：这个确认已经结束了（超时、回复被取消），或者连不上 AI 服务 */
-export async function answerConfirm(baseUrl: string, id: string, approved: boolean): Promise<boolean> {
+export async function answerConfirm(baseUrl: string, id: string, approved: boolean, remember = false): Promise<boolean> {
   try {
     const res = await fetch(`${baseUrl}/chat/confirm`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id, approved })
+      body: JSON.stringify({ id, approved, ...(remember ? { remember } : {}) })
     })
     return res.ok
   } catch {

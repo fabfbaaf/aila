@@ -1189,11 +1189,20 @@ function registerIpc(): void {
     if (mainWin && e.sender === mainWin.webContents) openChat()
   })
   // 「好 / 不要」只认角色窗口发来的（设置窗口和别的页面不能替用户点头）
-  ipcMain.handle('chat:confirm', (e, id: unknown, approved: unknown) => {
+  ipcMain.handle('chat:confirm', (e, id: unknown, approved: unknown, remember: unknown) => {
     if (e.sender !== win?.webContents || typeof id !== 'string' || id.length > 64 || typeof approved !== 'boolean') {
       return false
     }
-    return answerConfirm(AI_URL, id, approved)
+    return answerConfirm(AI_URL, id, approved, remember === true)
+  })
+  ipcMain.handle('desktop:actions', async (e) => {
+    if (!fromMainWindow(e)) return null
+    try {
+      const res = await fetch(`${AI_URL}/desktop/actions`, { signal: AbortSignal.timeout(3000) })
+      return res.ok ? await res.json() : null
+    } catch {
+      return null
+    }
   })
   ipcMain.handle('tts:synthesize', (_e, text: string) => synthesize(text))
   ipcMain.handle('voice:warmup', (_e, parts: unknown) => {
@@ -1397,9 +1406,9 @@ function registerIpc(): void {
   })
   ipcMain.handle('chat:live-state', (e) => (e.sender === mainWin?.webContents ? liveReply : null))
   // 主窗口里回答她的确认、让她停下：只认主窗口，交给角色窗口（确认要对得上她正在问的那一个）
-  ipcMain.on('chat:answer', (e, id: unknown, approved: unknown) => {
+  ipcMain.on('chat:answer', (e, id: unknown, approved: unknown, remember: unknown) => {
     if (e.sender !== mainWin?.webContents || typeof id !== 'string' || typeof approved !== 'boolean') return
-    win?.webContents.send('chat:answer', id.slice(0, 64), approved)
+    win?.webContents.send('chat:answer', id.slice(0, 64), approved, remember === true)
   })
   ipcMain.on('chat:stop', (e) => {
     if (e.sender === mainWin?.webContents) win?.webContents.send('chat:stop')

@@ -299,7 +299,7 @@ async def default_chat(messages: list[dict[str, str]]) -> StreamingResponse:
     memories = [MemoryIn(id=m.id, content=m.content, kind=m.kind, expiresAt=m.expires_at, updatedAt=m.updated_at,
                          archivedAt=m.archived_at, history=[version_json(v) for v in m.history]) for m in facts]
     # 技能包开关用桌面端的（关掉的手机上也用不了）
-    req = ChatRequest(messages=messages, skills=deps.get_phone().skills, memories=memories)
+    req = ChatRequest(messages=messages, skills={**deps.get_phone().skills, "desktop_elements": False}, memories=memories)
     return await chat(req, model=deps.get_model(), registry=deps.get_registry(),
                       embedder=embedder, confirms=deps.get_confirmations(), store=store)
 
