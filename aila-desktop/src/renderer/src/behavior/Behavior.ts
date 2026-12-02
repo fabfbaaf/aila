@@ -1,7 +1,8 @@
 import { Vector3 } from 'three'
+import { BUILTIN_GESTURES } from '../../../shared/chat'
 import type { BuiltinGesture, Emotion, Gesture } from '../../../shared/chat'
 import type { MotionPhase } from '../../../shared/extensions'
-import { emptyExpressions, VOWELS, type Expressions, type Mouth, type PoseState } from '../avatar/types'
+import { emptyExpressions, VOWELS, type AvatarGesture, type Expressions, type Mouth, type PoseState } from '../avatar/types'
 import { greeting, lines, pick } from '../persona/lines'
 import { t } from '../i18n'
 
@@ -98,8 +99,8 @@ export class Behavior {
 
   /** 想说话时调用，由界面负责显示气泡 */
   onSay: (text: string, ms: number) => void = () => {}
-  /** 挥手、伸懒腰、开心：告诉形象（Live2D 模型会播自己做好的动作，手臂才会动） */
-  onGesture: (name: 'wave' | 'stretch' | 'happy') => void = () => {}
+  /** 告诉形象启动的内置动作。形象可选择对应的模型动作。 */
+  onGesture: (name: AvatarGesture) => void = () => {}
 
   private cfg: BehaviorConfig
   private time = 0
@@ -203,7 +204,8 @@ export class Behavior {
       this.lookGoal.set(-0.7, 2.0, 2)
       this.nextGlance = this.time + 2.5
     }
-    if (name === 'wave' || name === 'stretch') this.onGesture(name as 'wave' | 'stretch')
+    const builtin = BUILTIN_GESTURES.find((gesture) => gesture === name)
+    if (builtin) this.onGesture(builtin)
     this.play(phases)
   }
 

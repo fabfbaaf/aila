@@ -815,11 +815,11 @@ const subscriptions: (() => void)[] = []
 
 /** quiet：启动时加载上次的模型，不用说「换好了」；silentFail：默认形象没装时悄悄换成艾拉，不说加载失败。
  * VRM 和 Live2D 都实现同一个 Avatar 接口。成功返回 true */
-async function useModel(model: LoadedModel, quiet = false, silentFail = false): Promise<boolean> {
+async function useModel(model: LoadedModel, quiet = false, silentFail = false, bundledHiyori = false): Promise<boolean> {
   try {
-    const avatar: Avatar = model.kind === 'live2d' ? await loadLive2DAvatar(model.model) : await loadVrmAvatar(model.data)
+    const avatar: Avatar = model.kind === 'live2d' ? await loadLive2DAvatar(model.model, bundledHiyori) : await loadVrmAvatar(model.data)
     stage?.setAvatar(avatar)
-    // 挥手、伸懒腰、开心：Live2D 模型播自己做好的动作（VRM 不用）
+    // Live2D 形象可以在内置动作开始时播放模型自带的动作
     behavior.onGesture = (name) => avatar.gesture?.(name)
     usingPlaceholder = false
     if (quiet) return true
@@ -872,7 +872,7 @@ async function loadDefault(announce = false): Promise<void> {
       if (!data) break
       files.push({ path: `${folder}/${ref}`, data })
     }
-    if (files.length === refs.length + 1 && (await useModel({ kind: 'live2d', model: { entry: `${folder}/${entry}`, files } }, !announce, true))) return
+    if (files.length === refs.length + 1 && (await useModel({ kind: 'live2d', model: { entry: `${folder}/${entry}`, files } }, !announce, true, true))) return
   }
   await loadBuiltin(announce)
 }

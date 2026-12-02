@@ -14,7 +14,8 @@
 import { CanvasTexture, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, SRGBColorSpace, Vector3 } from 'three'
 import type { ModelFiles } from '../../../shared/model'
 import { STANDARD_IDS, idsFromGroups, live2dParams, lookFrom, pickMotion, type Live2DIds } from './live2dParams'
-import type { Avatar, Expressions, PoseState } from './types'
+import { hiyoriMotion, hiyoriParams } from './hiyoriParams'
+import type { Avatar, AvatarGesture, Expressions, PoseState } from './types'
 import { t } from '../i18n'
 
 /** 世界坐标里她有多高（和 VRM 模型差不多，镜头构图不用改） */
@@ -60,7 +61,7 @@ export function toFiles(model: ModelFiles): File[] {
   })
 }
 
-export async function loadLive2DAvatar(model: ModelFiles): Promise<Live2DAvatar> {
+export async function loadLive2DAvatar(model: ModelFiles, hiyori = false): Promise<Live2DAvatar> {
   await loadCore()
   const PIXI = await import('pixi.js')
   // 页面的 CSP 不许 eval（安全规则）；PixiJS 6 默认用 eval 拼着色器同步代码，换成不用 eval 的实现
@@ -68,7 +69,7 @@ export async function loadLive2DAvatar(model: ModelFiles): Promise<Live2DAvatar>
   install(PIXI as never)
   const { Live2DModel } = await import('pixi-live2d-display/cubism4')
   const l2d = await Live2DModel.from(toFiles(model) as never, { autoInteract: false, autoUpdate: false })
-  return new Live2DAvatar(PIXI, l2d)
+  return new Live2DAvatar(PIXI, l2d, hiyori)
 }
 
 type Pixi = typeof import('pixi.js')
@@ -88,10 +89,13 @@ export class Live2DAvatar implements Avatar {
   private motions: Record<string, { File?: string }[]> | undefined
   private turn = 0
   private gestureTimer = 0
+  private hiyoriGesture = 0
+  private hiyoriMotionActive = false
 
   constructor(
     PIXI: Pixi,
-    private model: L2DModel
+    private model: L2DModel,
+    private readonly hiyori: boolean
   ) {
     // 模型原始尺寸 → 离屏画布：高固定，宽按比例
     const ratio = model.width / model.height
@@ -127,20 +131,46 @@ export class Live2DAvatar implements Avatar {
   update(dt: number, pose: PoseState, expr: Expressions): void {
     const head = this.getHeadWorldPosition(this.head)
     const look = lookFrom(pose.lookTarget.x - head.x, pose.lookTarget.y - head.y, pose.lookTarget.z - head.z)
-    this.params = live2dParams(pose, expr, look, this.ids)
+    this.params = this.hiyori ? hiyoriParams(pose, expr, look, this.ids) : live2dParams(pose, expr, look, this.ids)
     this.model.update(dt * 1000)
     this.renderer.render(this.model as never)
     this.texture.needsUpdate = true
   }
 
-  /** 挥手、伸懒腰、开心：播一个模型自带的动作（手臂、身体跟着动；头、眼睛、嘴还是我们的），过一会儿停下回到待机 */
-  gesture(): void {
+  /** 日和按动作标签选固定文件，其它 Live2D 形象保持原有的轮播方式。 */
+  gesture(name: AvatarGesture): void {
+    if (this.hiyori) {
+      this.playHiyoriGesture(name)
+      return
+    }
+    if (name !== 'wave' && name !== 'stretch' && name !== 'happy') return
     const pick = pickMotion(this.motions, this.turn++)
     if (!pick) return
     const m = this.model as unknown as { motion: (group: string, index: number, priority: number) => Promise<boolean>; internalModel: { motionManager: { stopAllMotions: () => void } } }
     void m.motion(pick.group, pick.index, 3).catch(() => undefined) // 3 = 强制播放（打断待机动作）
     window.clearTimeout(this.gestureTimer)
     this.gestureTimer = window.setTimeout(() => m.internalModel.motionManager.stopAllMotions(), GESTURE_MS)
+  }
+
+  private playHiyoriGesture(name: AvatarGesture): void {
+    const current = ++this.hiyoriGesture
+    const manager = this.model.internalModel.motionManager
+    window.clearTimeout(this.gestureTimer)
+    if (this.hiyoriMotionActive) manager.stopAllMotions()
+    const motion = hiyoriMotion(name, this.motions)
+    this.hiyoriMotionActive = motion !== null
+    if (!motion) return
+    void this.model.motion(motion.group, motion.index, 3).then((started) => {
+      if (current !== this.hiyoriGesture) return
+      this.hiyoriMotionActive = started
+      if (!started) return
+      this.gestureTimer = window.setTimeout(() => {
+        manager.stopAllMotions()
+        this.hiyoriMotionActive = false
+      }, motion.durationMs)
+    }).catch(() => {
+      if (current === this.hiyoriGesture) this.hiyoriMotionActive = false
+    })
   }
 
   getNeckWorldPosition(target: Vector3): Vector3 {
@@ -152,6 +182,7 @@ export class Live2DAvatar implements Avatar {
   }
 
   dispose(): void {
+    this.hiyoriGesture++
     window.clearTimeout(this.gestureTimer)
     this.model.destroy()
     this.renderer.destroy()
