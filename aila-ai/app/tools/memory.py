@@ -32,6 +32,8 @@ class Recall:
     # 记忆库（memory/store.py）和全部记忆（含以前的版本、忘掉的）：「记忆当工具」的 recall_memory 用
     store: Any = None
     everything: list[Memory] | None = None
+    # 记忆笔记（memory/notes.py）：给了就连笔记一起查（memoryMode="notes"）
+    notes: Any = None
 
 
 RECALL: ContextVar[Recall | None] = ContextVar("aila_memory_recall", default=None)
@@ -199,7 +201,15 @@ def memory_lookup_skill() -> Skill:
 
         text, past = await asyncio.to_thread(look)
         body = text.partition("\n")[2].strip()  # 第一行是今天的日期，背景里已经有了
-        found = "\n".join(part for part in (body, past.strip()) if part)
+        noted = ""
+        if recall.notes is not None:
+            try:
+                parts = await asyncio.to_thread(recall.notes, query)
+            except Exception:  # noqa: BLE001  笔记查不了就只用记忆
+                parts = []
+            if parts:
+                noted = "整理过的记忆笔记里：\n" + "\n".join(f"- {p[:500]}" for p in parts)
+        found = "\n".join(part for part in (body, past.strip(), noted) if part)
         return found or "记忆里没有和这个相关的。照实说不知道，不要编。"
 
     return Skill("memory_lookup", "查记忆（实验）", "她要用的时候自己去查对你的记忆，不在每句话前面自动带上", [Tool(

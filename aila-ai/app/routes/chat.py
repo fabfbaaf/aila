@@ -37,6 +37,7 @@ from ..tags import Event
 from ..tools import SkillRegistry
 from ..tools.memory import RECALL, Recall
 from ..memory.recall import describe
+from ..memory.notes import rebuild as rebuild_notes, search_notes
 from ..vision import ChatContent, ImagePart, apply_image_budget, as_text, chat_accepts_images, join_content, load_chat_image, prepare_image
 
 log = logging.getLogger("aila")
@@ -94,7 +95,8 @@ class ChatRequest(BaseModel):
     # 认识多久了（桌面端算）：她按这个决定拘谨还是放松（persona.bond_note）
     bond: Bond | None = None
     # 实验：auto（默认）每句话前面自动带上挑好的记忆；tool 不自动带，给她 recall_memory 自己查（像 Claude）
-    memoryMode: Literal["auto", "tool"] = "auto"
+    # notes：和 tool 一样，查的时候连记忆笔记（memory/notes.py，整理成篇放在资料库里的）一起查
+    memoryMode: Literal["auto", "tool", "notes"] = "auto"
 
     @model_validator(mode="after")
     def limit_images(self) -> "ChatRequest":
@@ -148,7 +150,7 @@ async def memory_context(req: ChatRequest, embedder: Any, store: MemoryStore | N
     now = datetime.now().astimezone()
     query = "\n".join(as_text(m.content) for m in req.messages if m.role == "user")[-300:]
     memories = [m.to_memory() for m in req.memories]
-    if req.memoryMode == "tool":
+    if req.memoryMode in ("tool", "notes"):
         # 实验：记忆当工具（tools/memory.py 的 recall_memory）。背景里只留日期，记忆她要用时自己查
         context = describe([], now)
     else:
@@ -216,7 +218,7 @@ async def chat(
     off_record = req.messages[-1].private
     skill_flags = {**req.skills, "memory": False} if off_record else dict(req.skills)
     # 实验：记忆当工具时给她 recall_memory（平时不给：两种方式对比时只差这一点）
-    skill_flags["memory_lookup"] = req.memoryMode == "tool"
+    skill_flags["memory_lookup"] = req.memoryMode in ("tool", "notes")
     toolbox = await asyncio.to_thread(registry.toolbox, skill_flags)
     context = await memory_context(req, embedder, store, await asyncio.to_thread(herself_note))
     if "browser_read" in toolbox.names and deps.get_browser().is_open:
@@ -243,7 +245,8 @@ async def chat(
     # 记忆工具要知道现在记着哪些（同一件事改原来那条、按意思找要忘掉的）。在这里设，不在 events() 里：
     # with_heartbeat 每一步都在新的 task 里推进生成器，生成器里设的上下文变量下一步就没了；这里设的会被那些 task 复制过去
     everything = [m.to_memory() for m in req.memories]
-    RECALL.set(Recall(active(everything, datetime.now().astimezone()), embedder, store, everything))
+    notes = (lambda q: search_notes(deps.get_knowledge(), q)) if req.memoryMode == "notes" else None
+    RECALL.set(Recall(active(everything, datetime.now().astimezone()), embedder, store, everything, notes))
 
     async def events() -> AsyncIterator[str]:
         try:
@@ -410,6 +413,32 @@ async def chat_index(req: ChatIndexIn) -> dict[str, int]:
         log.warning("聊天索引写不进去：%s", type(err).__name__)
         raise HTTPException(status_code=503, detail="聊天索引暂时用不了。") from err
     return {"changed": changed}
+
+
+@router.post("/memory/notes")
+async def memory_notes(req: FactsIn, store: MemoryStore = Depends(get_memory_store)) -> dict[str, list[str]]:
+    """把记忆和经历整理成几篇记忆笔记放进资料库（整篇换掉上一版）。桌面端隔一段时间调一次；评测前先调"""
+    def work() -> list[str]:
+        episodes = store.recent(EPISODE, None, n=500)
+        return rebuild_notes(deps.get_knowledge(), [m.to_memory() for m in req.memories], episodes, datetime.now().astimezone())
+
+    return {"notes": await asyncio.to_thread(work)}
+
+
+@router.delete("/memory/notes")
+async def memory_notes_delete() -> dict[str, int]:
+    """记忆全部忘掉时：记忆笔记一起删"""
+    def work() -> int:
+        from ..memory.notes import NOTES_SCOPE
+
+        kb = deps.get_knowledge()
+        ids = kb.project_documents(NOTES_SCOPE)
+        for doc_id in ids:
+            kb.delete(doc_id)
+        kb.set_project_documents(NOTES_SCOPE, [])
+        return len(ids)
+
+    return {"deleted": await asyncio.to_thread(work)}
 
 
 @router.put("/memory/facts")

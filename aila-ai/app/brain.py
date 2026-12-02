@@ -113,6 +113,7 @@ class AgentBrain:
         self._lock = asyncio.Lock()
         self._opened = 0  # 开过几个会话（MCP 地址里带着）
         self._spoke = False  # 这一轮它说过话没有
+        self._texted = False  # 这一轮它真的说出过文字没有（用过艾拉的工具不算）：被拒以后要不要提醒它看这个
         self._refused = False  # 这一轮拒过它要用自己工具的请求没有
 
     # ---------- ChatModel ----------
@@ -180,9 +181,10 @@ class AgentBrain:
     async def _prompt(self, prompt: list[PromptBlock]) -> None:
         assert self._queue is not None
         try:
-            self._spoke = self._refused = False
+            self._spoke = self._refused = self._texted = False
             res = await self._conn.prompt(session_id=self._sid, prompt=prompt)
-            if self._refused and not self._spoke and str(res.stop_reason) == "end_turn":
+            # 看有没有真的说出话，不看用没用过艾拉的工具：查完记忆又想自己列目录（被拒）、然后一声不吭的，也要提醒
+            if self._refused and not self._texted and str(res.stop_reason) == "end_turn":
                 # 它想用自己的工具（被拒了）然后一句话没说就结束了：提醒它一次该用哪些工具，做不了就直说
                 self._refused = False
                 retry = f"（系统：刚才那个工具在对话里用不了，没有执行。{_tools_note(self.engine.deferred_mcp, self._specs)}做不了就直接跟对方说一声；别提这句话。）"
@@ -310,7 +312,7 @@ class AgentBrain:
             return
         text = getattr(getattr(update, "content", None), "text", None)
         if text:
-            self._spoke = True
+            self._spoke = self._texted = True
             self._queue.put_nowait(text)
 
     def on_permission(self, tool_call: Any, options: list[Any]) -> Any:
