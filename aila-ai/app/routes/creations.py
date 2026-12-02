@@ -27,6 +27,8 @@ class SceneEdit(BaseModel):
     visual: Literal["title", "steps", "tiles", "quote"]
     labels: list[str] = Field(default_factory=list, max_length=8)
     asset: str = ""
+    image_prompt: str | None = Field(default=None, max_length=780)
+    camera: Literal["push", "pull", "left", "right", "still"] | None = None
 
 
 def _item(operation: Callable[[], Creation], status: int = 409) -> Creation:
@@ -60,6 +62,11 @@ async def import_image(request: Request, name: str, service: Creations = Depends
         raise HTTPException(422, localize(str(err))) from err
 
 
+@router.get("/image-service")
+async def image_service(service: Creations = Depends(get_creations)) -> dict[str, bool]:
+    return {"available": service.image_available()}
+
+
 @router.get("/{key}")
 async def get(key: str, service: Creations = Depends(get_creations)) -> Creation:
     return _item(lambda: service.get(key), 404)
@@ -74,6 +81,21 @@ async def act(
     if action == "revise":
         return _item(lambda: service.revise(key, revision.feedback))
     return _item(lambda: getattr(service, action)(key))
+
+
+@router.post("/{key}/illustrations", status_code=202)
+async def illustrate(key: str, scene: int | None = None, service: Creations = Depends(get_creations)) -> Creation:
+    _item(lambda: service.get(key), 404)
+    return _item(lambda: service.illustrate(key, scene))
+
+
+@router.get("/{key}/illustrations/{asset}")
+async def illustration(key: str, asset: str, service: Creations = Depends(get_creations)) -> FileResponse:
+    try:
+        path = service.illustration_file(key, asset)
+    except CreationError as err:
+        raise HTTPException(404, localize(str(err))) from err
+    return FileResponse(path, media_type="image/jpeg", headers={"X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/{key}/files/{filename}")

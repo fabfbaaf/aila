@@ -1,6 +1,7 @@
 """用剧本模型检查独立入口、审稿、导出和恢复。"""
 
 import asyncio
+import base64
 import json
 import wave
 from io import BytesIO
@@ -14,6 +15,7 @@ from PIL import Image
 from pptx import Presentation
 
 from app import deps
+from app.creation_images import ImageEndpoint
 from app.creations import Brief, CreationError, Creations
 from app.main import app
 from app.tools.search import SearchResult
@@ -221,6 +223,120 @@ async def test_narrated_video_research_preview_edit_and_export(tmp_path, monkeyp
         await finish(service, key)
         assert calls == before
         assert (await client.get(item + "/files/demo.mp4")).content == b"validated mp4"
+
+
+async def test_illustrated_video_analyzes_and_resumes_unfinished_shots(tmp_path, monkeypatch):
+    plan = {"angle": "从印刷慢说起", "narrative": "刻字到印书", "look": "水墨工坊", "continuity": "同一个木案"}
+    storyboard = {"title": "活字", "scenes": [
+        {"title": "工坊", "caption": "开始做字模", "seconds": 5, "narration": "泥字摆在木案上。",
+         "image_prompt": "工坊全景", "camera": "push"},
+        {"title": "字模", "caption": "逐个排版", "seconds": 5, "narration": "同样的泥字也可以重排。",
+         "image_prompt": "排版特写", "camera": "left"},
+    ]}
+    writer = Writer(plan)
+    writer_calls = []
+
+    def model(name):
+        writer_calls.append(name)
+        writer.result = storyboard if writer.calls else plan
+        return writer
+
+    image_calls = []
+
+    class Pictures:
+        async def generate(self, prompt, frame, reference=None):
+            image_calls.append((prompt, frame, reference))
+            if len(image_calls) == 2:
+                raise httpx.ConnectError("temporary")
+            image = BytesIO()
+            Image.new("RGB", (70, 50), (80 * len(image_calls) % 255, 30, 40)).save(image, "PNG")
+            return image.getvalue()
+
+    class Voice:
+        sample_rate = 8000
+
+        def synthesize(self, text, speed=None):
+            return np.full(8000, 0.05, dtype=np.float32)
+
+    service = Creations(tmp_path, model, image=Pictures, voice=Voice)
+    monkeypatch.setitem(app.dependency_overrides, deps.get_creations, lambda: service)
+    route = "/studio/creations"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+        assert (await client.get(route + "/image-service")).json() == {"available": True}
+        response = await client.post(route, json={
+            "kind": "video", "goal": "活字印刷", "narrated": True, "model": "picked",
+            "frame": "portrait", "illustrate": True, "style_hint": "水墨",
+        })
+        assert response.status_code == 202 and response.json()["status"] == "analyzing"
+        key = response.json()["id"]
+        item = f"{route}/{key}"
+        await finish(service, key)
+        reviewed = (await client.get(item)).json()
+        assert reviewed["plan"] == plan and reviewed["status"] == "review"
+        assert writer_calls == ["picked", "picked"]
+        assert "水墨" in writer.calls[0][0]["content"] and "同一个木案" in writer.calls[1][0]["content"]
+        assert not image_calls
+        assert (await client.post(item + "/action?action=preview", json={})).status_code == 409
+        assert (await client.post(item + "/action?action=approve", json={})).status_code == 409
+        generated = await client.post(item + "/illustrations")
+        assert generated.status_code == 202 and generated.json()["status"] == "illustrating"
+        await finish(service, key)
+        partial = (await client.get(item)).json()
+        assert partial["status"] == "review" and len(partial["generated"]) == 1
+        first = partial["generated"][0]["id"]
+        picture = await client.get(item + "/illustrations/" + first)
+        assert picture.status_code == 200 and picture.content.startswith(b"\xff\xd8")
+        assert (await client.get(item + "/illustrations/" + "f" * 32)).status_code == 404
+
+        await client.post(item + "/illustrations")
+        await finish(service, key)
+        assert len(image_calls) == 3 and image_calls[-1][2] == picture.content
+        assert all(frame == "portrait" and "水墨工坊" in prompt for prompt, frame, _ in image_calls)
+        complete = (await client.get(item)).json()
+        assert complete["draft"]["scenes"][0]["asset"] == first and len(complete["generated"]) == 2
+        await client.post(item + "/action?action=preview", json={})
+        await finish(service, key)
+        page = await client.get(item + "/preview/index.html")
+        assert page.status_code == 200 and "cinema-picture" in page.text
+        assert 'data-camera="left"' in page.text and "AI 插画" in page.text
+
+        assert (await client.post(item + "/illustrations?scene=1")).status_code == 202
+        await finish(service, key)
+        updated = (await client.get(item)).json()
+        assert not updated["preview"] and updated["draft"]["scenes"][1]["asset"] != complete["draft"]["scenes"][1]["asset"]
+        assert image_calls[-1][2] == picture.content
+
+        async def render(project, output, *, require_audio=False, crf=None):
+            assert require_audio and crf == 22
+            assert (project / "narration.wav").is_file()
+            output.write_bytes(b"validated mp4")
+
+        monkeypatch.setattr(service.video, "render", render)
+        assert (await client.post(item + "/action?action=approve", json={})).status_code == 200
+        await finish(service, key)
+        assert (await client.get(item + "/files/demo.mp4")).content == b"validated mp4"
+
+
+async def test_image_endpoint_sends_reference_only_when_enabled():
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(b"image").decode()}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        endpoint = ImageEndpoint(client, "https://example.test/v1", "draw", "example-key", True)
+        assert await endpoint.generate("first", "landscape") == b"image"
+        assert requests[-1].url.path == "/v1/images/generations"
+        assert json.loads(requests[-1].content) == {"model": "draw", "prompt": "first", "size": "1536x1024", "n": 1}
+        assert requests[-1].headers["authorization"] == "Bearer example-key"
+        assert await endpoint.generate("next", "portrait", b"reference-jpeg") == b"image"
+        assert requests[-1].url.path == "/v1/images/edits"
+        assert b"reference-jpeg" in requests[-1].content and b"1024x1536" in requests[-1].content
+        text_only = ImageEndpoint(client, "https://example.test/v1", "draw", "", False)
+        assert await text_only.generate("next", "landscape", b"reference-jpeg") == b"image"
+        assert requests[-1].url.path == "/v1/images/generations"
+        assert "authorization" not in requests[-1].headers
 
 
 @pytest.mark.parametrize("engine", ["codex-alt", "qwen"])

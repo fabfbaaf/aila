@@ -183,7 +183,7 @@ onDeactivated(() => window.clearInterval(timer))
       <nav class="tabs" role="tablist">
         <button role="tab" :aria-selected="tab === 'works'" :class="{ on: tab === 'works' }" @click="tab = 'works'">{{ t('作品') }}</button>
         <button role="tab" :aria-selected="tab === 'proposal'" :class="{ on: tab === 'proposal' }" @click="tab = 'proposal'">{{ t('做方案和 PPT') }}</button>
-        <button role="tab" :aria-selected="tab === 'video'" :class="{ on: tab === 'video' }" @click="tab = 'video'">{{ t('做演示视频') }}</button>
+        <button role="tab" :aria-selected="tab === 'video'" :class="{ on: tab === 'video' }" @click="tab = 'video'">{{ t('做视频') }}</button>
         <button role="tab" :aria-selected="tab === 'diary'" :class="{ on: tab === 'diary' }" @click="tab = 'diary'">{{ t('日记') }}</button>
         <button role="tab" :aria-selected="tab === 'review'" :class="{ on: tab === 'review' }" @click="tab = 'review'">{{ t('回顾') }}</button>
       </nav>

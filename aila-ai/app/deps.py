@@ -30,6 +30,7 @@ from .config import load_settings
 from .confirm import Confirmations
 from .knowledge.rerank import Score, local_reranker
 from .knowledge import KnowledgeBase, knowledge_skill
+from .creation_images import ImageEndpoint, image_service_url
 from .creations import Creations
 from .llm import ChatModel, CoderModel, MockModel, OpenAICompatibleModel
 from .memory.episodes import Digester
@@ -169,9 +170,17 @@ def get_coder_fast_model() -> CoderModel:
     return OpenAICompatibleModel(replace(settings, llm_model=name))
 
 
+def get_image_service() -> ImageEndpoint | None:
+    s = settings
+    if not s.image_model or not image_service_url(s.image_base_url):
+        return None
+    return ImageEndpoint(http_client, s.image_base_url, s.image_model, s.image_api_key, s.image_reference)
+
+
 @lru_cache
 def get_creations() -> Creations:
-    return Creations(settings.data_dir, get_coder_model, video=get_runtime().video, voice=get_voice, search=search_provider)
+    return Creations(settings.data_dir, get_coder_model, video=get_runtime().video, voice=get_voice,
+                     search=search_provider, image=get_image_service)
 
 
 @lru_cache

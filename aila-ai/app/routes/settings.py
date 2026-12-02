@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from .. import deps
+from ..creation_images import image_service_url
 from ..deps import get_model, mcp_status, status
 from ..llm import ChatModel, classify_error
 from ..models_download import missing as missing_models
@@ -43,6 +44,8 @@ def read() -> dict[str, Any]:
                 "coderPlanModel": s.coder_plan_model, "coderReviewModel": s.coder_review_model},
         "search": {"provider": s.search_provider if s.search_provider in ("bocha", "tavily", "none") else "bocha",
                    "apiKeySet": bool(s.search_api_key)},
+        "image": {"baseUrl": s.image_base_url, "model": s.image_model, "apiKeySet": bool(s.image_api_key),
+                  "reference": s.image_reference},
         "computer": {"inventory": s.computer_inventory},
         # 订阅链接、授权码都不回显，只说填了没有；邮箱地址显示出来（你要认得是哪个邮箱）
         "agenda": {"calendarSet": bool(s.calendar_url), "mailUser": s.mail_user, "mailPassSet": bool(s.mail_pass),
@@ -97,6 +100,10 @@ class SettingsUpdate(BaseModel):
     chatBrainModel: str | None = Field(default=None, max_length=100, pattern=r"^[\w.\[\]:/-]*$")
     searchProvider: Literal["bocha", "tavily", "none"] | None = None
     searchApiKey: str | None = Field(default=None, max_length=300)
+    imageBaseUrl: str | None = Field(default=None, max_length=300)
+    imageModel: str | None = Field(default=None, max_length=100, pattern=r"^[\w./:-]*$")
+    imageApiKey: str | None = Field(default=None, max_length=300)
+    imageReference: bool | None = None
     ttsEngine: Literal["melo", "kokoro", "matcha"] | None = None
     ttsSpeaker: int | None = Field(default=None, ge=0, le=200)
     ttsSpeed: float | None = Field(default=None, ge=0.5, le=2.0)
@@ -144,7 +151,17 @@ class SettingsUpdate(BaseModel):
             raise ValueError("不能有换行或控制字符")
         return v.strip() if v is not None else v
 
-    @field_validator("llmApiKey", "searchApiKey")
+    @field_validator("imageBaseUrl")
+    @classmethod
+    def _image_url(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        value = v.strip().rstrip("/")
+        if value and not image_service_url(value):
+            raise ValueError("生图地址要用 HTTPS，本机地址可用 HTTP。")
+        return value
+
+    @field_validator("llmApiKey", "searchApiKey", "imageApiKey")
     @classmethod
     def _key(cls, v: str | None) -> str | None:
         if v is not None and any(c.isspace() for c in v.strip()):
@@ -159,6 +176,8 @@ ENV_NAMES = {
     "computerInventory": "AILA_COMPUTER_INVENTORY",
     "personaStyle": "AILA_PERSONA_STYLE", "personaCall": "AILA_PERSONA_CALL", "personaCatchphrase": "AILA_PERSONA_CATCHPHRASE", "language": "AILA_LANGUAGE", "chatBrain": "AILA_CHAT_BRAIN", "chatBrainModel": "AILA_CHAT_BRAIN_MODEL",
     "searchProvider": "SEARCH_PROVIDER", "searchApiKey": "SEARCH_API_KEY",
+    "imageBaseUrl": "AILA_IMAGE_BASE_URL", "imageModel": "AILA_IMAGE_MODEL",
+    "imageApiKey": "AILA_IMAGE_API_KEY", "imageReference": "AILA_IMAGE_REFERENCE",
     "calendarUrl": "AILA_CALENDAR_URL", "mailUser": "AILA_MAIL_USER", "mailPass": "AILA_MAIL_PASS", "mailHost": "AILA_MAIL_HOST",
     "ttsEngine": "AILA_TTS_ENGINE", "ttsSpeaker": "AILA_TTS_SPEAKER", "ttsSpeed": "AILA_TTS_SPEED",
     "wakeThreshold": "AILA_WAKE_THRESHOLD", "endSilence": "AILA_END_SILENCE", "asrLanguage": "AILA_ASR_LANGUAGE",

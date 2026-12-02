@@ -77,6 +77,7 @@ def _sentences(text: str) -> list[str]:
 async def compose_video(
     folder: Path, draft: Storyboard, frame: Format, voice: Narrator | None,
     assets: dict[str, Path] | None = None, *, speed: float | None = None, target_seconds: int | None = None,
+    ai_assets: set[str] | None = None,
 ) -> None:
     if voice is None and any(scene.narration.strip() for scene in draft.scenes):
         raise ValueError("语音合成还没准备好。可以在设置里检查发声。")
@@ -129,12 +130,10 @@ async def compose_video(
         raise ValueError("成片超过三分钟。可以缩短旁白后重试。")
     if voice:
         (folder / "narration.wav").write_bytes(float_to_wav(np.concatenate(chunks), rate))
-    _write_project(folder, draft, frame, shots, voice is not None, assets)
+    _write_project(folder, draft, frame, shots, voice is not None, assets, ai_assets or set())
 
 
-def _visual(scene: Scene, image: Path | None) -> str:
-    if image:
-        return f'<img class="picture" src="images/{scene.asset}{image.suffix}" alt="">'
+def _visual(scene: Scene) -> str:
     if scene.visual in ("steps", "tiles"):
         items = "".join(f'<span class="piece">{escape(clean(label))}</span>' for label in scene.labels)
         return f'<div class="{scene.visual}">{items}</div>'
@@ -144,7 +143,7 @@ def _visual(scene: Scene, image: Path | None) -> str:
 
 
 def _write_project(folder: Path, draft: Storyboard, frame: Format, shots: list[Shot],
-                   narrated: bool, assets: dict[str, Path]) -> None:
+                   narrated: bool, assets: dict[str, Path], ai_assets: set[str]) -> None:
     width, height = (1920, 1080) if frame == "landscape" else (1080, 1920)
     duration = shots[-1].end / 1000
     cards, subtitle_tracks, srt = [], [], []
@@ -154,13 +153,24 @@ def _write_project(folder: Path, draft: Storyboard, frame: Format, shots: list[S
         credits = ""
         if i == len(shots) and draft.sources:
             credits = '<aside>' + " · ".join(escape(clean(s)) for s in draft.sources) + '</aside>'
-        cards.append(
-            f'<section class="shot clip" data-start="{shot.start / 1000:.3f}" '
-            f'data-duration="{(shot.end - shot.start) / 1000:.3f}" data-track-index="0">'
-            f'<header><span>{escape(clean(draft.title))}</span><span>{order}</span></header>'
-            f'<div class="content"><h1>{escape(clean(scene.title))}</h1>'
-            f'{_visual(scene, assets.get(scene.asset))}<p>{escape(clean(scene.caption))}</p>{credits}</div></section>'
-        )
+        timing = (f'data-start="{shot.start / 1000:.3f}" '
+                  f'data-duration="{(shot.end - shot.start) / 1000:.3f}" data-track-index="0"')
+        image = assets.get(scene.asset)
+        if image:
+            credit = '<span class="image-credit">AI 插画</span>' if scene.asset in ai_assets else ""
+            title = f'<h1 class="film-title">{escape(clean(draft.title))}</h1>' if i == 1 else ""
+            cards.append(
+                f'<section class="shot clip photo-shot" {timing} data-camera="{scene.camera}">'
+                f'<img class="cinema-picture" src="images/{scene.asset}{image.suffix}" alt="" data-layout-allow-overflow>'
+                f'<div class="vignette"></div>{credit}{title}{credits}</section>'
+            )
+        else:
+            cards.append(
+                f'<section class="shot clip" {timing}>'
+                f'<header><span>{escape(clean(draft.title))}</span><span>{order}</span></header>'
+                f'<div class="content"><h1>{escape(clean(scene.title))}</h1>'
+                f'{_visual(scene)}<p>{escape(clean(scene.caption))}</p>{credits}</div></section>'
+            )
         for cue in shot.cues:
             text = clean(cue.text)
             srt.append(f"{len(srt) + 1}\n{_clock(cue.start)} --> {_clock(cue.end)}\n{text}\n")
@@ -190,9 +200,24 @@ function contains(clip,t) {{
 function seek(t) {{
   document.querySelector(".reading-progress").style.transform = "scaleX(" + (t / {duration:.3f}) + ")";
   for (const shot of shots) {{
-    shot.style.visibility = contains(shot,t) ? "visible" : "hidden";
-    if (!contains(shot,t)) continue;
-    const fade = Math.min(1, 0.25 + (t - Number(shot.dataset.start)) * 3);
+    const active = contains(shot,t);
+    shot.style.visibility = active ? "visible" : "hidden";
+    if (!active) continue;
+    const elapsed = t - Number(shot.dataset.start);
+    const image = shot.querySelector(".cinema-picture");
+    if (image) {{
+      const phase = Math.min(1, elapsed / Number(shot.dataset.duration));
+      const ratio = phase * phase * (3 - 2 * phase);
+      const move = shot.dataset.camera;
+      const zoom = move === "push" ? 1 + ratio * .15 : move === "pull" ? 1.15 - ratio * .15
+        : move === "still" ? 1 : 1.12;
+      const offset = move === "left" ? 4 - ratio * 8 : move === "right" ? ratio * 8 - 4 : 0;
+      image.style.transform = "translateX(" + offset + "%) scale(" + zoom + ")";
+      const title = shot.querySelector(".film-title");
+      if (title) title.style.opacity = String(Math.max(0, Math.min(1, elapsed * 3, (5 - elapsed) * 1.4)));
+      continue;
+    }}
+    const fade = Math.min(1, 0.25 + elapsed * 3);
     const pieces = [...shot.querySelectorAll(".piece")];
     pieces.forEach((piece,i) => {{
       const step = Math.max(0, Math.min(1,(t - Number(shot.dataset.start) - i * .24) / .5));
@@ -215,15 +240,14 @@ if (location.protocol === "file:" || new URLSearchParams(location.search).has("p
     document.body.append(player);
     audio.controls = true;
     audio.classList.remove("clip");
+    film.classList.add("interactive-preview");
     const fit = () => {{
       const scale = Math.min(innerWidth / {width}, Math.max(120, innerHeight - 58) / {height});
       film.style.transform = "scale(" + scale + ")";
       film.style.marginInline = Math.max(0, (innerWidth - {width} * scale) / 2) + "px";
     }};
-    const update = () => {{
-      seek(Math.min(audio.currentTime, {duration:.3f} - .001));
-      requestAnimationFrame(update);
-    }};
+    const update = () => seek(Math.min(audio.currentTime, {duration:.3f} - .001));
+    for (const event of ["timeupdate", "seeking", "play", "pause"]) audio.addEventListener(event, update);
     addEventListener("resize", fit);
     fit();
     update();
@@ -255,7 +279,16 @@ aside {color:#d3c0a0;font-size:25px;line-height:1.3}
 .steps .piece {min-width:260px;min-height:126px;background:#d5c39c;color:#23382b;border:1px solid #efe0b7;box-shadow:0 8px 0 #8a7956}
 blockquote {font:700 56px/1.5 serif;border-inline-start:5px solid #b88859;padding:22px 34px;
  background:#e4ce9411;color:#efd5a8;max-width:88%}
-.picture {height:420px;width:min(100%,920px);object-fit:contain;border-radius:12px}
+.photo-shot {padding:0;overflow:hidden;background:#151b16}
+.cinema-picture,.vignette {position:absolute;inset:0;width:100%;height:100%}
+.cinema-picture {object-fit:cover}
+.interactive-preview .cinema-picture {transition:transform .23s linear}
+.vignette {background:linear-gradient(0deg,#08110cb0,transparent 34%,transparent 85%,#0c151159)}
+.film-title {position:absolute;z-index:2;left:7%;bottom:19%;max-width:83%;font-size:82px;
+ color:#fff1d7;text-shadow:0 4px 22px #10120c}
+.photo-shot aside,.image-credit {position:absolute;z-index:2;font-size:23px;max-width:86%;color:#fff2d9;
+ background:#101711cc;padding:9px 14px;border-radius:6px}
+.photo-shot aside {left:7%;bottom:19%}.image-credit {top:4%;right:5%}
 .subtitle {position:absolute;z-index:5;inset:auto 8% 6%;text-align:center;color:#fff9ec;
  background:#101711e8;border-radius:12px;padding:16px 34px;font-size:36px;line-height:1.4}
 .reading-progress {position:absolute;z-index:8;bottom:0;left:0;width:100%;height:6px;background:#bf9f67;

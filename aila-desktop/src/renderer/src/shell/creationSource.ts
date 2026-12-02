@@ -30,6 +30,14 @@ export const creationSource = {
     ? unwrap(await bridge.creationList(kind))
     : call(route + '?kind=' + enc(kind)),
   start: async (brief: CreationBrief): Promise<Creation> => bridge ? unwrap(await bridge.creationStart(brief)) : call(route, brief),
+  imageService: async (): Promise<{ available: boolean }> => bridge
+    ? unwrap(await bridge.creationImageService()) : call(route + '/image-service'),
+  illustrate: async (id: string, scene?: number): Promise<Creation> => bridge
+    ? unwrap(await bridge.creationIllustrate(id, scene))
+    : call(item(id) + '/illustrations' + (scene === undefined ? '' : '?scene=' + scene), {}),
+  illustration: async (id: string, asset: string): Promise<string> => bridge
+    ? URL.createObjectURL(new Blob([unwrap(await bridge.creationIllustration(id, asset))], { type: 'image/jpeg' }))
+    : '/ai' + item(id) + '/illustrations/' + enc(asset),
   edit: async (id: string, index: number, edit: SceneEdit): Promise<Creation> => bridge
     ? unwrap(await bridge.creationScene(id, index, edit))
     : call(item(id) + '/scenes/' + index, edit),

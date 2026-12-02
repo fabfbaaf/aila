@@ -374,6 +374,11 @@ const api = {
   // 她的作品、日记（主窗口的作品页用；studioShow 是气泡里点「看看」）
   creationList: (kind: CreationKind): Promise<AiResult<Creation[]>> => ipcRenderer.invoke('creation:list', kind),
   creationStart: (brief: CreationBrief): Promise<AiResult<Creation>> => ipcRenderer.invoke('creation:start', brief),
+  creationImageService: (): Promise<AiResult<{ available: boolean }>> => ipcRenderer.invoke('creation:image-service'),
+  creationIllustrate: (id: string, scene?: number): Promise<AiResult<Creation>> =>
+    ipcRenderer.invoke('creation:illustrate', id, scene),
+  creationIllustration: (id: string, asset: string): Promise<AiResult<ArrayBuffer>> =>
+    ipcRenderer.invoke('creation:illustration', id, asset),
   creationScene: (id: string, index: number, edit: SceneEdit): Promise<AiResult<Creation>> =>
     ipcRenderer.invoke('creation:scene', id, index, edit),
   creationImage: (name: string, data: ArrayBuffer): Promise<AiResult<ImageAsset>> =>

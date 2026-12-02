@@ -72,6 +72,25 @@ def test_api_key_is_write_only(env: Path) -> None:
     assert isinstance(model, OpenAICompatibleModel) and model.name == "deepseek-reasoner"  # 当场生效
 
 
+def test_image_service_has_independent_write_only_key(env: Path) -> None:
+    client = TestClient(app)
+    assert client.put("/settings", json={"imageBaseUrl": "http://example.test"}).status_code == 422
+    assert client.put("/settings", json={"imageBaseUrl": "https://key@example.test"}).status_code == 422
+    update = client.put("/settings", json={
+        "imageBaseUrl": "http://127.0.0.1:9000/v1/", "imageModel": "images-v1",
+        "imageApiKey": "only-image-test-key", "imageReference": True,
+    })
+    assert update.status_code == 200
+    assert "only-image-test-key" not in update.text
+    assert client.get("/settings").json()["image"] == {
+        "baseUrl": "http://127.0.0.1:9000/v1", "model": "images-v1", "apiKeySet": True, "reference": True,
+    }
+    endpoint = deps.get_image_service()
+    assert endpoint is not None and endpoint.model == "images-v1" and endpoint.use_reference
+    assert client.put("/settings", json={"imageBaseUrl": "", "imageApiKey": ""}).status_code == 200
+    assert deps.get_image_service() is None
+
+
 def test_coder_model_can_differ_from_chat(env: Path) -> None:
     client = TestClient(app)
     client.put("/settings", json={"llmApiKey": "sk-test-123", "coderModel": "deepseek-reasoner"})

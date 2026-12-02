@@ -126,7 +126,7 @@ class VideoRuntime:
             raise ValueError("这个系统上需要已有的 Node.js 22+ 和 FFmpeg（含 ffprobe）才能渲染。")
         return [npm, *args], ffprobe, env
 
-    async def render(self, project: Path, output: Path, *, require_audio: bool = False) -> str:
+    async def render(self, project: Path, output: Path, *, require_audio: bool = False, crf: int | None = None) -> str:
         """任务工具和作品页共用检查、渲染、验收和发布流程。"""
         cli, ffprobe, env = await self._command()
         report_progress("正在检查视频工程")
@@ -136,7 +136,8 @@ class VideoRuntime:
         with TemporaryDirectory(prefix=".aila-render-", dir=output.parent) as tmp:
             staged = Path(tmp) / "video.mp4"
             report_progress("正在渲染 MP4")
-            result = await run_argv([*cli, "render", str(project), "--quality", "delivery", "-o", str(staged)],
+            encoding = ["--crf", str(crf)] if crf is not None else []
+            result = await run_argv([*cli, "render", str(project), "--quality", "delivery", *encoding, "-o", str(staged)],
                                     self.root, 600, env=env)
             if result.exit_code != 0 or not staged.is_file():
                 raise VideoError(f"视频渲染没完成。以下是渲染器输出：\n{result.render(600)}")

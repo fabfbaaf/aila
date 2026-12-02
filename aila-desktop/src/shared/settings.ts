@@ -182,6 +182,7 @@ export interface AiSettings {
   /** coderPlanModel / coderReviewModel：出方案、审查那一轮用的，空 = 和 coderModel 一样 */
   llm: { baseUrl: string; model: string; apiKeySet: boolean; vision?: VisionMode; coderModel?: string; coderFastModel?: string; coderPlanModel?: string; coderReviewModel?: string }
   search: { provider: 'bocha' | 'tavily' | 'none'; apiKeySet: boolean }
+  image?: { baseUrl: string; model: string; apiKeySet: boolean; reference: boolean }
   computer: { inventory: boolean }
   /** 日历和邮件（只读）：订阅链接、授权码不回显，只说填了没有（旧服务没有） */
   agenda?: { calendarSet: boolean; mailUser: string; mailPassSet: boolean; mailHost: string }
@@ -234,6 +235,10 @@ export interface AiSettingsUpdate {
   coderReviewModel?: string
   searchProvider?: 'bocha' | 'tavily' | 'none'
   searchApiKey?: string
+  imageBaseUrl?: string
+  imageModel?: string
+  imageApiKey?: string
+  imageReference?: boolean
   ttsEngine?: string
   ttsSpeaker?: number
   ttsSpeed?: number

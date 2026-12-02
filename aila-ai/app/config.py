@@ -62,6 +62,10 @@ class Settings:
     rerank_model_dir: str = ""
     # 对话模型图片能力，默认按模型名识别。
     llm_vision: str = "auto"
+    image_base_url: str = ""
+    image_model: str = ""
+    image_api_key: str = ""
+    image_reference: bool = False
 
     @property
     def mock(self) -> bool:
@@ -76,6 +80,10 @@ def load_settings() -> Settings:
         llm_api_key=os.getenv("LLM_API_KEY", "").strip(),
         llm_model=os.getenv("LLM_MODEL", "deepseek-flash"),
         llm_vision=os.getenv("LLM_VISION", "auto").strip().lower(),
+        image_base_url=os.getenv("AILA_IMAGE_BASE_URL", "").strip().rstrip("/"),
+        image_model=os.getenv("AILA_IMAGE_MODEL", "").strip(),
+        image_api_key=os.getenv("AILA_IMAGE_API_KEY", "").strip(),
+        image_reference=os.getenv("AILA_IMAGE_REFERENCE", "").strip().lower() in ("on", "1", "true"),
         search_provider=os.getenv("SEARCH_PROVIDER", "bocha").strip().lower(),
         search_api_key=os.getenv("SEARCH_API_KEY", "").strip(),
         host=os.getenv("AILA_HOST", "127.0.0.1"),

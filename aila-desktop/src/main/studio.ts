@@ -8,7 +8,8 @@
 
 import { BrowserWindow, session, shell } from 'electron'
 import { basename, dirname, isAbsolute } from 'node:path'
-import type { Creation, CreationAction, CreationBrief, CreationFile, CreationKind, ImageAsset, SceneEdit } from '../shared/creation'
+import { MAX_VIDEO_IMAGE_BYTES, type Creation, type CreationAction, type CreationBrief, type CreationFile,
+  type CreationKind, type ImageAsset, type SceneEdit } from '../shared/creation'
 import type { AiResult } from '../shared/settings'
 import type { DiaryEntry, Work, WorkDetail } from '../shared/studio'
 import type { ReviewEntry } from '../shared/review'
@@ -39,6 +40,16 @@ export interface StartWorkBody {
 export const studio = {
   creations: (aiUrl: string, kind: CreationKind) => call<Creation[]>(aiUrl, 'GET', `/studio/creations?kind=${enc(kind)}`),
   create: (aiUrl: string, brief: CreationBrief) => call<Creation>(aiUrl, 'POST', '/studio/creations', brief),
+  creationImageService: (aiUrl: string) => call<{ available: boolean }>(aiUrl, 'GET', '/studio/creations/image-service'),
+  creationIllustrate: (aiUrl: string, id: string, scene?: number) =>
+    call<Creation>(aiUrl, 'POST', `/studio/creations/${enc(id)}/illustrations${scene === undefined ? '' : `?scene=${scene}`}`),
+  creationIllustration: (aiUrl: string, id: string, asset: string) => attempt(async () => {
+    const url = `${aiUrl}/studio/creations/${enc(id)}/illustrations/${enc(asset)}`
+    const response = await fetch(url, { signal: AbortSignal.timeout(15_000) })
+    if (!response.ok || response.headers.get('content-type') !== 'image/jpeg'
+      || Number(response.headers.get('content-length')) > MAX_VIDEO_IMAGE_BYTES) throw new Error(tm('请求失败'))
+    return response.arrayBuffer()
+  }),
   creationScene: (aiUrl: string, id: string, index: number, edit: SceneEdit) =>
     call<Creation>(aiUrl, 'POST', `/studio/creations/${enc(id)}/scenes/${index}`, edit),
   creationImage: (aiUrl: string, name: string, data: ArrayBuffer): Promise<AiResult<ImageAsset>> =>

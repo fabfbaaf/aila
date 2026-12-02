@@ -1903,6 +1903,14 @@ function registerIpc(): void {
   ipcMain.handle('creation:start', (e, brief) => (
     fromMain(e) && brief && typeof brief === 'object' ? studio.create(AI_URL, brief) : nope
   ))
+  ipcMain.handle('creation:image-service', (e) => fromMain(e) ? studio.creationImageService(AI_URL) : nope)
+  ipcMain.handle('creation:illustrate', (e, id: unknown, scene: unknown) => (
+    fromMain(e) && creationId(id) && (scene === undefined || (typeof scene === 'number' && Number.isInteger(scene) && scene >= 0))
+      ? studio.creationIllustrate(AI_URL, id, scene) : nope
+  ))
+  ipcMain.handle('creation:illustration', (e, id: unknown, asset: unknown) => (
+    fromMain(e) && creationId(id) && creationId(asset) ? studio.creationIllustration(AI_URL, id, asset) : nope
+  ))
   ipcMain.handle('creation:scene', (e, id: unknown, index: unknown, edit: SceneEdit) => (
     fromMain(e) && creationId(id) && typeof index === 'number' && Number.isInteger(index) && index >= 0
       && edit && typeof edit === 'object' ? studio.creationScene(AI_URL, id, index, edit) : nope

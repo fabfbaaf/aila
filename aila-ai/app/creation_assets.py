@@ -47,6 +47,8 @@ class Scene(BaseModel):
     visual: Literal["title", "steps", "tiles", "quote"] = "title"
     labels: list[Line] = Field(default_factory=list, max_length=8)
     asset: str = Field(default="", pattern=r"^(|[a-f0-9]{32})$")
+    image_prompt: str = Field(default="", max_length=780)
+    camera: Literal["push", "pull", "left", "right", "still"] = "push"
 
 
 class Storyboard(BaseModel):

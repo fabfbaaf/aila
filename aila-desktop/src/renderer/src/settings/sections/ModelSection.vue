@@ -21,9 +21,14 @@ const coderReviewModel = ref('')
 const apiKey = ref('')
 const provider = ref<'bocha' | 'tavily' | 'none'>('bocha')
 const searchKey = ref('')
+const imageUrl = ref('')
+const imageModel = ref('')
+const imageKey = ref('')
+const imageReference = ref(false)
 
 const llmMsg = ref<{ ok: boolean; text: string } | null>(null)
 const searchMsg = ref<{ ok: boolean; text: string } | null>(null)
+const imageMsg = ref<{ ok: boolean; text: string } | null>(null)
 
 // 对话的大脑：填的大模型，或者本机的 Codex / Claude Code（能用的才能选）
 const brain = ref<ChatBrain>('')
@@ -92,6 +97,10 @@ function fill(s: AiSettings): void {
   brainModel.value = s.chatBrainModel ?? ''
   apiKey.value = ''
   searchKey.value = ''
+  imageUrl.value = s.image?.baseUrl ?? ''
+  imageModel.value = s.image?.model ?? ''
+  imageKey.value = ''
+  imageReference.value = s.image?.reference ?? false
 }
 
 async function save(update: AiSettingsUpdate, msg: typeof llmMsg): Promise<boolean> {
@@ -143,6 +152,18 @@ async function saveSearch(): Promise<void> {
   const update: AiSettingsUpdate = { searchProvider: provider.value }
   if (searchKey.value.trim()) update.searchApiKey = searchKey.value.trim()
   await save(update, searchMsg)
+}
+
+async function saveImage(): Promise<void> {
+  const update: AiSettingsUpdate = {
+    imageBaseUrl: imageUrl.value.trim(), imageModel: imageModel.value.trim(), imageReference: imageReference.value
+  }
+  if (imageKey.value.trim()) update.imageApiKey = imageKey.value.trim()
+  await save(update, imageMsg)
+}
+
+async function clearImageKey(): Promise<void> {
+  await save({ imageApiKey: '' }, imageMsg)
 }
 
 onActivated(load) // 第一次显示和每次切回来都会触发（KeepAlive）
@@ -285,6 +306,35 @@ onActivated(load) // 第一次显示和每次切回来都会触发（KeepAlive�
       <div class="actions">
         <button class="btn primary" :disabled="busy" @click="saveSearch">{{ t('保存') }}</button>
         <span v-if="searchMsg" class="msg" :class="searchMsg.ok ? 'ok' : 'error'">{{ searchMsg.text }}</span>
+      </div>
+    </div>
+
+    <div v-if="settings.image" class="card">
+      <h3>{{ t('分镜生图服务') }}</h3>
+      <p class="hint">{{ t('填写兼容 OpenAI Images 接口的服务地址和模型。地址留空会关闭生图。') }}</p>
+      <div class="row">
+        <label class="label" for="aila-image-url">{{ t('服务地址') }}</label>
+        <input id="aila-image-url" v-model="imageUrl" type="text" maxlength="300" spellcheck="false" placeholder="https://api.openai.com/v1" />
+      </div>
+      <div class="row">
+        <label class="label" for="aila-image-model">{{ t('模型') }}</label>
+        <input id="aila-image-model" v-model="imageModel" type="text" maxlength="100" spellcheck="false" />
+      </div>
+      <div class="row">
+        <label class="label" for="aila-image-key">{{ t('密钥') }}</label>
+        <div>
+          <input id="aila-image-key" v-model="imageKey" type="password" autocomplete="off" maxlength="300"
+            :placeholder="settings.image.apiKeySet ? t('已设置（不显示）。要换就填新的') : ''" />
+          <button v-if="settings.image.apiKeySet" class="link" :disabled="busy" @click="clearImageKey">{{ t('清除密钥') }}</button>
+        </div>
+      </div>
+      <div class="row">
+        <label class="label" for="aila-image-reference">{{ t('用首图统一后续镜头（服务需支持参考图）') }}</label>
+        <input id="aila-image-reference" v-model="imageReference" type="checkbox" />
+      </div>
+      <div class="actions">
+        <button class="btn primary" :disabled="busy" @click="saveImage">{{ t('保存') }}</button>
+        <span v-if="imageMsg" class="msg" role="status" :class="imageMsg.ok ? 'ok' : 'error'">{{ imageMsg.text }}</span>
       </div>
     </div>
 
