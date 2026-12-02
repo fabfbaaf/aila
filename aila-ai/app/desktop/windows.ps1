@@ -116,6 +116,7 @@ public static class AilaDesktop {
     }
     public static bool Stopped { get { return stopped; } }
     public static bool CanAct { get { return armed && !stopped; } }
+    public static bool CanPoint { get { return CanAct && !stopOnMouse; } }
 
     static void ShowStrip() {
         try {
@@ -148,7 +149,7 @@ public static class AilaDesktop {
     }
 
     public static void ShowPointer(IntPtr window, int x, int y) {
-        if (!CanAct || stopOnMouse || strip == null) return;
+        if (!CanPoint || strip == null) return;
         strip.Invoke(new Action(delegate {
             if (!CanAct || At(x, y) != window) { pointer.Hide(); return; }
             pointer.Location = new System.Drawing.Point(x, y);
@@ -356,9 +357,16 @@ function SameControl($window, $expected) {
 }
 
 function PointAtControl($window, $detail) {
+    if (-not [AilaDesktop]::CanPoint) { return }
     $x = $detail.rect[0] + [int][Math]::Floor(($detail.rect[2] - $detail.rect[0]) / 2)
     $y = $detail.rect[3] - 2
-    [AilaDesktop]::ShowPointer($window, $x, $y)
+    if ($env:AILA_DESKTOP_POINTER_STREAM -eq '1') {
+        # 由桌面端移动同一个常驻指针。这里仅传位置，遮挡时回到空闲位。
+        $point = if ([AilaDesktop]::At($x, $y) -eq $window) { @($x, $y) }
+        [Console]::WriteLine((ConvertTo-Json -InputObject @{ pointer = $point } -Compress))
+    } else {
+        [AilaDesktop]::ShowPointer($window, $x, $y)
+    }
 }
 
 function TargetTookFocus($prior, $pidOfTarget) {

@@ -119,6 +119,8 @@ export type ChatEvent =
   | { type: 'move'; spot: Spot }
   /** 她在用工具（搜索、读网页），text 是给用户看的进度，比如「正在搜索「xxx」」 */
   | { type: 'status'; text: string }
+  /** 操作电脑工具的实时物理位置，仅交给 Electron 主进程的常驻指针。null 表示目标被遮挡。 */
+  | { type: 'desktop_pointer'; point: unknown }
   /** 一个工具做完了：做了什么、相关的网址（对话页上能展开看） */
   | ({ type: 'step'; name: string } & ChatStep)
   /** 会改东西的操作（打开网页、发消息……）：回复暂停，等用户回答（POST /chat/confirm） */

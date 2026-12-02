@@ -13,7 +13,7 @@
 import asyncio
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing
 from typing import Any
 
@@ -37,6 +37,7 @@ NOT_DONE: dict[Result, str] = {
 async def run_agent(
     model: ChatModel, messages: list[Message], toolbox: Toolbox, confirms: Confirmations | None = None,
     extra_actions: frozenset[str] = frozenset(),
+    *, on_pointer: Callable[[list[int] | None], None] | None = None,
 ) -> AsyncIterator[Event]:
     """confirms 为 None 时没法问用户，要确认的工具一律不执行。extra_actions：扩展包带的动作名"""
     if not any(spec.get("function", {}).get("name") == "desktop_read" for spec in toolbox.specs):
@@ -45,6 +46,8 @@ async def run_agent(
                 yield event
         return
     desktop = DesktopTurn()
+    if on_pointer is not None:
+        desktop.backend.on_pointer = on_pointer
     stream = _run_agent(model, messages, toolbox, confirms, extra_actions)
     stop: asyncio.Task[None] | None = None
     try:

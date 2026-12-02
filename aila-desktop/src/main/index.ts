@@ -85,6 +85,7 @@ import { geminiConversationUrl } from '../shared/gemini'
 import { cleanRoute, routeForSection, toHash, type ShellRoute } from '../shared/shell'
 import { TRAY_16, TRAY_32 } from './trayImage'
 import { DesktopKeeper, type BriefingState } from './desktopKeeper'
+import { DesktopPointer } from './desktopPointer'
 import { discoveries } from './discoveries'
 import type { ProjectEvidenceQuery } from '../shared/evidence'
 import { cleanDiscoveryRule, DISCOVERY_SOURCES, isDiscoveryId, isDiscoverySource } from '../shared/discoveries'
@@ -1107,6 +1108,8 @@ async function voiceWarmup(parts: { tts: boolean; ears: boolean }): Promise<void
 // ---------- 对话：转发给本地 AI 服务 ----------
 // 由主进程发请求，渲染层不用放开 CSP 和跨域，打包后也一样能用
 
+let desktopPointer: DesktopPointer | undefined
+
 async function relayChat(id: number, messages: ChatMessage[]): Promise<void> {
   const controller = new AbortController()
   chats.set(id, controller)
@@ -1114,7 +1117,8 @@ async function relayChat(id: number, messages: ChatMessage[]): Promise<void> {
     // 带上她记得的事，AI 服务会挑出和这次话题相关的几条
     // 还有用户对技能包的开关：关掉的技能包里的工具不会给大模型
     // 还有认识多久了：她按这个决定拘谨还是放松
-    const extra = { memories: account?.memoriesForChat() ?? [], skills: account?.skillOverrides() ?? {}, bond: account?.bond() }
+    const extra = { memories: account?.memoriesForChat() ?? [], skills: account?.skillOverrides() ?? {},
+      bond: account?.bond(), desktopPointer: desktopPointer !== undefined }
     // 「这段不记」时说的标成 private（AI 服务不写进摘要，最新一句是的话不给记忆工具）；编号不用发过去
     const off = offRecord()
     const sent = messages.map(({ role, content, id }) => ({ role, content, ...(id && off.has(id) ? { private: true } : {}) }))
@@ -1123,6 +1127,10 @@ async function relayChat(id: number, messages: ChatMessage[]): Promise<void> {
       sent,
       controller.signal,
       (ev) => {
+        if (ev.type === 'desktop_pointer') {
+          desktopPointer?.move(id, ev.point)
+          return
+        }
         // 她当场记下、忘掉一件事：这里执行（这段不记时不执行），给窗口的是显示的话和撤销编号
         if (ev.type === 'memory') {
           const op = cleanChatMemoryOp(ev.op)
@@ -1146,6 +1154,7 @@ async function relayChat(id: number, messages: ChatMessage[]): Promise<void> {
       extra
     )
   } finally {
+    if (controller.signal.aborted) desktopPointer?.rest(id)
     chats.delete(id)
   }
 }
@@ -2210,6 +2219,7 @@ app.whenReady().then(() => {
   firstMeet = !loadSettings().life?.firstSeen // desktop.start() 会记下今天是第一次见面，先看一眼
   intro = createIntro()
   createWindow()
+  if (process.platform === 'win32') desktopPointer = new DesktopPointer()
   createTray()
   desktop.start()
   // 「谁在等你」：几个任务等你确认，显示在她身上（主窗口没开也知道）
