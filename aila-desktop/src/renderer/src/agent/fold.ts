@@ -65,6 +65,58 @@ export interface EndItem {
   estimated: boolean
   cost?: number | null
   undo?: UndoPreview
+  /** 这一轮做了什么（代码按工具结果算的，不用她自己的描述）：结尾那一行列出来，文件点开看这一轮的改动 */
+  summary: TurnSummary
+}
+
+export interface TurnSummary {
+  files: TurnFile[]
+  /** 跑了几条命令、其中几条没成（退出码不是 0） */
+  commands: number
+  failed: number
+  /** 派了几个助手、用的什么模型 */
+  helpers: { model: string; count: number }[]
+}
+
+export interface TurnFile {
+  path: string
+  added: number
+  deleted: number
+  /** 这一轮新建的文件 */
+  created: boolean
+  /** 这一轮对这个文件的每一次改动（diff），点开文件时按顺序显示 */
+  diffs: string[]
+}
+
+/** 一段 diff 加了几行、删了几行（不算 +++、--- 文件头） */
+export function diffCounts(diff: string): { added: number; deleted: number } {
+  let added = 0
+  let deleted = 0
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('+') && !line.startsWith('+++')) added++
+    else if (line.startsWith('-') && !line.startsWith('---')) deleted++
+  }
+  return { added, deleted }
+}
+
+/** 结尾那一行：「改了 2 个文件 · 跑了 3 条命令，1 条没成 · 派了 2 个助手（deepseek-flash）」 */
+export function summaryText(s: TurnSummary): string {
+  const parts: string[] = []
+  if (s.files.length) parts.push(t('改了 {n} 个文件', { n: s.files.length }))
+  if (s.commands) parts.push(s.failed ? t('跑了 {n} 条命令，{m} 条没成', { n: s.commands, m: s.failed }) : t('跑了 {n} 条命令', { n: s.commands }))
+  const helpers = s.helpers.reduce((n, h) => n + h.count, 0)
+  if (helpers) parts.push(t('派了 {n} 个助手（{models}）', { n: helpers, models: s.helpers.map((h) => h.model || t('助手')).join('、') }))
+  return parts.length ? parts.join(' · ') : t('没改文件')
+}
+
+/** 这一轮的总结：文件按第一次改的先后，助手按模型合在一起 */
+export function turnSummary(turn: ReturnType<typeof newTurn>): TurnSummary {
+  return {
+    files: [...turn.files.values()].map((f) => ({ ...f, diffs: [...f.diffs] })),
+    commands: turn.commandCount,
+    failed: turn.failedCommands,
+    helpers: [...turn.helpers].map(([model, count]) => ({ model, count }))
+  }
 }
 
 export interface UndoPreview {
@@ -187,7 +239,9 @@ export function readUndo(e: AgentEvent): AgentUndoEvent | undefined {
 function newTurn(t = 0, seq?: number) {
   return {
     seq, start: t, steps: 0, prompt: 0, hit: 0, completion: 0, estimated: false,
-    edits: new Map<string, { created: boolean; backedUp: boolean }>(), commands: false
+    edits: new Map<string, { created: boolean; backedUp: boolean }>(), commands: false,
+    // 给结尾的总结用：改了哪些文件（多少行、每次的 diff）、跑了几条命令、派了哪些助手
+    files: new Map<string, TurnFile>(), commandCount: 0, failedCommands: 0, helpers: new Map<string, number>()
   }
 }
 
@@ -197,6 +251,8 @@ export class Transcript {
   running = false
   mode: AgentMode = 'ask'
   model = ''
+  /** 本机 Agent 这一轮用的模型编号（task_model 事件，比如 gemini-4-hydrogen）：任务下面「哪几个模型在做」用 */
+  engineModel = ''
   budget: number | null = null
   todos: TodoItem[] = []
   /** 改过的文件 → 改了几次 */
@@ -374,6 +430,9 @@ export class Transcript {
         if (e.status) tool.action = String(e.status)
         break
       }
+      case 'task_model':
+        this.engineModel = String(e.model ?? '')
+        break
       case 'tool_progress': {
         const tool = this.tools.get(`${this.turnNo}:${String(e.id)}`)
         if (tool && tool.status === 'running') tool.progress = { who: String(e.who ?? ''), text: String(e.text ?? '') }
@@ -401,8 +460,26 @@ export class Transcript {
           this.todos = tool.todos
         }
         if ('exit_code' in e) tool.exitCode = e.exit_code as number | null
-        if (typeof e.sub === 'string') tool.sub = { model: String(e.model ?? ''), steps: Number(e.steps ?? 0) }
+        if (typeof e.sub === 'string') {
+          tool.sub = { model: String(e.model ?? ''), steps: Number(e.steps ?? 0) }
+          this.turn.helpers.set(tool.sub.model, (this.turn.helpers.get(tool.sub.model) ?? 0) + 1)
+        }
         if (e.status === 'ok' && tool.name === 'run_command') this.turn.commands = true
+        if (tool.name === 'run_command' && ['ok', 'error'].includes(tool.status)) {
+          this.turn.commandCount++
+          if (tool.status === 'error' || (typeof tool.exitCode === 'number' && tool.exitCode !== 0)) this.turn.failedCommands++
+        }
+        if (e.status === 'ok' && (tool.name === 'edit_file' || tool.name === 'write_file') && typeof e.file === 'string') {
+          const counts = diffCounts(typeof e.diff === 'string' ? e.diff : '')
+          const seen = this.turn.files.get(e.file)
+          if (seen) {
+            seen.added += counts.added
+            seen.deleted += counts.deleted
+            if (typeof e.diff === 'string' && e.diff) seen.diffs.push(e.diff)
+          } else {
+            this.turn.files.set(e.file, { path: e.file, ...counts, created: e.created === true, diffs: typeof e.diff === 'string' && e.diff ? [e.diff] : [] })
+          }
+        }
         if (e.status === 'ok' && (tool.name === 'edit_file' || tool.name === 'write_file') && typeof e.file === 'string') {
           const previous = this.turn.edits.get(e.file)
           const backedUp = typeof e.after === 'string' && e.after.length > 0 &&
@@ -493,7 +570,8 @@ export class Transcript {
           completion: t.completion,
           estimated: t.estimated,
           cost: validBudget(e.cost) ? e.cost : null,
-          undo
+          undo,
+          summary: turnSummary(t)
         }
         this.items.push(end)
         this.lastEnd = end

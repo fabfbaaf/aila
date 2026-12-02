@@ -64,6 +64,7 @@ from ..runtime.mcp import McpError, parse_import
 from ..runtime.memory import MemoryError_
 from ..runtime.runner import Runtime, RuntimeError_
 from ..runtime.session import Event
+from ..runtime.subagent import running_helpers
 from ..i18n import localize, localize_agent, localize_event, localize_labels, localize_summary
 from ..sse import with_heartbeat
 
@@ -241,15 +242,21 @@ async def set_gemini_link(sid: str, req: GeminiLink, rt: Runtime = Depends(get_r
 
 @router.get("/sessions")
 async def list_sessions(rt: Runtime = Depends(get_runtime), q: str | None = None, cwd: str | None = None) -> list[dict]:
-    return [{**localize_summary(s), "running": rt.running(s["id"]),
+    return [{**localize_summary(s), "running": rt.running(s["id"]), **_helpers(s["id"]),
              **({"pair_pending": True} if rt.dispatch.pair_active(s["id"]) else {})} for s in rt.store.list(query=q, cwd=cwd)]
+
+
+def _helpers(sid: str) -> dict[str, list[dict[str, str]]]:
+    """这会儿在跑的助手（explore）用的模型：任务列表里显示「哪几个模型在做」"""
+    helpers = running_helpers(sid)
+    return {"helpers": helpers} if helpers else {}
 
 
 @router.get("/sessions/{sid}")
 async def get_session(sid: str, rt: Runtime = Depends(get_runtime)) -> dict:
     session = _session_or_404(rt, sid)
     shell = computer_shell() if session.kind == "computer" else rt.shell
-    return {**localize_summary(session.summary()), "running": rt.running(sid), "shell": shell.label,
+    return {**localize_summary(session.summary()), "running": rt.running(sid), **_helpers(sid), "shell": shell.label,
             **({"pair_pending": True} if rt.dispatch.pair_active(sid) else {}),
             "events": [localize_event(e) for e in session.events]}  # 打开旧会话时进度、确认也按现在的语言显示
 
