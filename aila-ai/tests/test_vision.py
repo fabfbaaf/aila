@@ -18,7 +18,7 @@ from app.main import app, get_model
 from app.routes.chat import ChatMessage, build_messages
 from app.routes import chat as chat_route
 from app.routes.settings import test_llm as settings_test_llm
-from app.vision import chat_can_see, image_data_url, load_chat_image, model_can_see, prepare_image
+from app.vision import chat_accepts_images, image_data_url, load_chat_image, model_can_see, prepare_image
 
 
 @pytest.mark.parametrize("name", ["gemini-3.1-pro", "openrouter/openai/gpt-4o-mini", "GPT-4.1", "gpt-5.4", "claude-sonnet-4", "Qwen/Qwen3-VL-8B", "glm-4v-plus"])
@@ -29,11 +29,14 @@ def test_vision_models_and_override(name: str) -> None:
     assert model_can_see("relay-alias", "on")
 
 
-def test_local_brain_and_mock_stay_text_only() -> None:
+def test_local_agent_uses_acp_capability_without_api_key() -> None:
     s = replace(deps.settings, llm_model="gemini-test", llm_api_key="placeholder")
-    assert chat_can_see(s)
-    assert not chat_can_see(replace(s, chat_brain="codex", llm_vision="on"))
-    assert not chat_can_see(replace(s, llm_api_key=""))
+    assert chat_accepts_images(s)
+    assert not chat_accepts_images(replace(s, llm_api_key=""))
+    native = replace(s, chat_brain="codex", llm_api_key="")
+    assert chat_accepts_images(native, agent_image_input=True)
+    assert chat_accepts_images(native, agent_image_input=None)
+    assert not chat_accepts_images(native, agent_image_input=False)
 
 
 def picture(name: str) -> dict[str, Any]:
@@ -94,9 +97,10 @@ async def test_settings_vision_probe_checks_png_and_color(monkeypatch: pytest.Mo
     create.assert_awaited_once()
 
 
-def test_chat_routes_keep_images_for_api_and_only_ocr_for_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_chat_routes_keep_images_for_api_and_according_to_agent_capability(monkeypatch: pytest.MonkeyPatch) -> None:
     class Fake:
         sent: Any = None
+        image_input: bool | None = None
 
         async def stream(self, messages, tools=None):
             self.sent = messages
@@ -113,8 +117,16 @@ def test_chat_routes_keep_images_for_api_and_only_ocr_for_agent(monkeypatch: pyt
     assert {"type": "text", "text": "[图片：菜单文字]"} in model.sent[-1]["content"]
     assert any(p["type"] == "image_url" for p in model.sent[-1]["content"])
 
-    monkeypatch.setattr(deps, "settings", replace(s, chat_brain="codex"))
+    monkeypatch.setattr(deps, "settings", replace(s, chat_brain="codex", llm_api_key=""))
     monkeypatch.setattr(deps, "get_chat_brain", lambda: brain)
+    monkeypatch.setattr(chat_route, "ocr_text", lambda _: "菜单文字")
+    pasted = {"image": picture("")["image_url"]["url"]}
+    assert "image" in client.post("/chat/ocr", json=pasted).json()
+    assert brain.sent is None  # 粘贴时还没有启动 Agent 或调用模型
+    assert client.post("/chat", json=payload).status_code == 200
+    assert any(p["type"] == "image_url" for p in brain.sent[-1]["content"])
+    brain.image_input = False
+    assert client.post("/chat/ocr", json=pasted).json() == {"text": "菜单文字"}
     assert client.post("/chat", json=payload).status_code == 200
     assert isinstance(brain.sent[-1]["content"], str) and brain.sent[-1]["content"].endswith("[图片：菜单文字]")
 
