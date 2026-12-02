@@ -2,16 +2,21 @@
 
 import asyncio
 import json
+import wave
+from io import BytesIO
 from pathlib import Path
 
 import httpx
+import numpy as np
 import pytest
 from docx import Document
+from PIL import Image
 from pptx import Presentation
 
 from app import deps
 from app.creations import Brief, CreationError, Creations
 from app.main import app
+from app.tools.search import SearchResult
 
 @pytest.fixture
 def anyio_backend():
@@ -132,6 +137,90 @@ async def test_video_render_retry_and_exports(tmp_path, monkeypatch):
     assert service.recent("video")[0].id == key
     with pytest.raises(CreationError):
         service.file(key, "../creation.json")
+
+
+async def test_narrated_video_research_preview_edit_and_export(tmp_path, monkeypatch):
+    calls = []
+
+    class Voice:
+        sample_rate = 8000
+
+        def synthesize(self, text, speed=None):
+            calls.append(text)
+            return np.full(8000, 0.05, dtype=np.float32)
+
+    class Search:
+        async def search(self, query, count):
+            assert "沈括" in query and count == 5
+            return [SearchResult("梦溪笔谈", "https://example.org/book", "活字印刷记载")]
+
+    writer = Writer(STORYBOARD)
+    service = Creations(tmp_path, lambda model: writer if model == "picked" else pytest.fail("用错了模型"),
+                        voice=Voice, search=Search)
+    monkeypatch.setitem(app.dependency_overrides, deps.get_creations, lambda: service)
+    route = "/studio/creations"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+        image = BytesIO()
+        Image.new("RGB", (70, 50), "darkgreen").save(image, "PNG")
+        uploaded = await client.post(route + "/images?name=书影.png", content=image.getvalue())
+        assert uploaded.status_code == 201, uploaded.text
+        asset = uploaded.json()
+        writer.result = {
+            "title": "活字", "sources": ["不可信的来源"],
+            "scenes": [
+                {"title": "发明", "caption": "关于毕昇", "seconds": 8, "narration": "沈括写下了这段记录。",
+                 "asset": asset["id"]},
+                {"title": "拆分", "caption": "字模", "seconds": 10, "narration": "字模可以重排。",
+                 "visual": "tiles", "labels": ["字", "模"]},
+            ],
+        }
+        started = await client.post(route, json={"kind": "video", "goal": "沈括和活字",
+                                               "model": "picked", "narrated": True, "research": True, "assets": [asset]})
+        assert started.status_code == 202, started.text
+        key = started.json()["id"]
+        item = f"{route}/{key}"
+        await finish(service, key)
+        review = (await client.get(item)).json()
+        assert review["status"] == "review"
+        assert review["draft"]["sources"] == ["梦溪笔谈"]
+        assert review["references"][0]["url"] == "https://example.org/book"
+        prompt = writer.calls[-1][-1]["content"]
+        assert "活字印刷记载" in prompt and asset["id"] in prompt
+
+        prepared = await client.post(item + "/action?action=preview", json={})
+        assert prepared.json()["status"] == "preparing-preview"
+        await finish(service, key)
+        page = await client.get(item + "/preview/index.html")
+        assert page.status_code == 200 and "frame-ancestors 'none'" in page.headers["content-security-policy"]
+        assert "narration.wav" in page.text and f'images/{asset["id"]}.jpg' in page.text
+        assert (await client.get(item + f'/preview/images/{asset["id"]}.jpg')).content.startswith(b"\xff\xd8")
+        assert (await client.get(item + "/preview/storyboard.json")).status_code == 404
+
+        edit = {"narration": "每枚字模都能再次使用。", "caption": "字模可重排", "visual": "tiles",
+                "labels": ["活", "字"], "asset": ""}
+        revised = await client.post(item + "/scenes/1", json=edit)
+        assert revised.json()["draft"]["scenes"][0] == review["draft"]["scenes"][0]
+        assert revised.json()["draft"]["scenes"][1]["narration"] == edit["narration"]
+        assert (await client.get(item + "/preview/index.html")).status_code == 404
+        await client.post(item + "/action?action=preview", json={})
+        await finish(service, key)
+        assert calls[-1] == edit["narration"]
+
+        async def render(project, output, *, require_audio=False):
+            assert require_audio
+            with wave.open(str(project / "narration.wav"), "rb") as audio:
+                assert audio.getnframes() == 32000
+            caption = (project / "captions.srt").read_text(encoding="utf-8")
+            assert "00:00:02,000 --> 00:00:03,000" in caption
+            assert edit["narration"] in caption
+            output.write_bytes(b"validated mp4")
+
+        monkeypatch.setattr(service.video, "render", render)
+        before = list(calls)
+        assert (await client.post(item + "/action?action=approve", json={})).status_code == 200
+        await finish(service, key)
+        assert calls == before
+        assert (await client.get(item + "/files/demo.mp4")).content == b"validated mp4"
 
 
 @pytest.mark.parametrize("engine", ["codex-alt", "qwen"])

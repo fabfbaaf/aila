@@ -43,11 +43,16 @@ class Scene(BaseModel):
     title: Label
     caption: Caption
     seconds: int = Field(ge=2, le=20, strict=True)
+    narration: str = Field(default="", max_length=280)
+    visual: Literal["title", "steps", "tiles", "quote"] = "title"
+    labels: list[Line] = Field(default_factory=list, max_length=8)
+    asset: str = Field(default="", pattern=r"^(|[a-f0-9]{32})$")
 
 
 class Storyboard(BaseModel):
     title: Label
     scenes: list[Scene] = Field(min_length=2, max_length=12)
+    sources: list[Label] = Field(default_factory=list, max_length=6)
 
 
 def clean(text: str) -> str:

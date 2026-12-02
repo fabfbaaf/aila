@@ -171,7 +171,7 @@ def get_coder_fast_model() -> CoderModel:
 
 @lru_cache
 def get_creations() -> Creations:
-    return Creations(settings.data_dir, get_coder_model, video=get_runtime().video)
+    return Creations(settings.data_dir, get_coder_model, video=get_runtime().video, voice=get_voice, search=search_provider)
 
 
 @lru_cache

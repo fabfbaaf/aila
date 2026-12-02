@@ -8,7 +8,7 @@
 
 import { BrowserWindow, session, shell } from 'electron'
 import { basename, dirname, isAbsolute } from 'node:path'
-import type { Creation, CreationAction, CreationBrief, CreationFile, CreationKind } from '../shared/creation'
+import type { Creation, CreationAction, CreationBrief, CreationFile, CreationKind, ImageAsset, SceneEdit } from '../shared/creation'
 import type { AiResult } from '../shared/settings'
 import type { DiaryEntry, Work, WorkDetail } from '../shared/studio'
 import type { ReviewEntry } from '../shared/review'
@@ -39,6 +39,13 @@ export interface StartWorkBody {
 export const studio = {
   creations: (aiUrl: string, kind: CreationKind) => call<Creation[]>(aiUrl, 'GET', `/studio/creations?kind=${enc(kind)}`),
   create: (aiUrl: string, brief: CreationBrief) => call<Creation>(aiUrl, 'POST', '/studio/creations', brief),
+  creationScene: (aiUrl: string, id: string, index: number, edit: SceneEdit) =>
+    call<Creation>(aiUrl, 'POST', `/studio/creations/${enc(id)}/scenes/${index}`, edit),
+  creationImage: (aiUrl: string, name: string, data: ArrayBuffer): Promise<AiResult<ImageAsset>> =>
+    attempt(async () => json<ImageAsset>(await fetch(`${aiUrl}/studio/creations/images?name=${enc(name)}`, {
+      method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: data,
+      signal: AbortSignal.timeout(30_000)
+    }))),
   creationAction: (aiUrl: string, id: string, action: CreationAction, feedback: string) =>
     call<Creation>(aiUrl, 'POST', `/studio/creations/${enc(id)}/action?action=${enc(action)}`, { feedback }),
   works: (aiUrl: string) => call<Work[]>(aiUrl, 'GET', '/studio/works'),
@@ -68,6 +75,13 @@ export async function openCreation(aiUrl: string, id: string, filename?: Creatio
   }
   const error = await shell.openPath(path)
   return error ? { ok: false, error } : { ok: true, data: { ok: true } }
+}
+
+export async function openCreationPreview(aiUrl: string, id: string): Promise<AiResult<{ ok: boolean }>> {
+  return attempt(async () => {
+    await shell.openExternal(`${aiUrl}/studio/creations/${enc(id)}/preview/index.html?preview=1`)
+    return { ok: true }
+  })
 }
 
 /** 作品 id 的样子（和 AI 服务、shared/shell.ts 一样） */

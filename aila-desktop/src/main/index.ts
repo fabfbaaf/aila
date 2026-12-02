@@ -128,8 +128,8 @@ import type { SocketLike } from './cloud/sync'
 import { createServiceKeeper, serviceLocator } from './serviceNode'
 import { ModelDownloader } from './models'
 import { registerServiceIpc } from './serviceIpc'
-import { openCreation, openWorkPreview, revealWork, studio, WORK_ID } from './studio'
-import { CREATION_FILES, CREATION_ID, type CreationFile } from '../shared/creation'
+import { openCreation, openCreationPreview, openWorkPreview, revealWork, studio, WORK_ID } from './studio'
+import { CREATION_FILES, CREATION_ID, MAX_VIDEO_IMAGE_BYTES, type CreationFile, type SceneEdit } from '../shared/creation'
 import type { LifeState } from '../shared/studio'
 import { createMainLog } from './mainLog'
 import { characterMenu, type MenuAction, type MenuNode } from './characterMenu'
@@ -1903,9 +1903,20 @@ function registerIpc(): void {
   ipcMain.handle('creation:start', (e, brief) => (
     fromMain(e) && brief && typeof brief === 'object' ? studio.create(AI_URL, brief) : nope
   ))
+  ipcMain.handle('creation:scene', (e, id: unknown, index: unknown, edit: SceneEdit) => (
+    fromMain(e) && creationId(id) && typeof index === 'number' && Number.isInteger(index) && index >= 0
+      && edit && typeof edit === 'object' ? studio.creationScene(AI_URL, id, index, edit) : nope
+  ))
+  ipcMain.handle('creation:image', (e, name: unknown, data: unknown) => (
+    fromMain(e) && typeof name === 'string' && name.length <= 260 && data instanceof ArrayBuffer
+      && data.byteLength <= MAX_VIDEO_IMAGE_BYTES ? studio.creationImage(AI_URL, name, data) : nope
+  ))
   ipcMain.handle('creation:action', (e, id: unknown, action: unknown, feedback: unknown) => (
-    fromMain(e) && creationId(id) && (action === 'approve' || action === 'revise' || action === 'stop')
+    fromMain(e) && creationId(id) && (action === 'approve' || action === 'revise' || action === 'stop' || action === 'preview')
       && typeof feedback === 'string' ? studio.creationAction(AI_URL, id, action, feedback) : nope
+  ))
+  ipcMain.handle('creation:preview', (e, id: unknown) => (
+    fromMain(e) && creationId(id) ? openCreationPreview(AI_URL, id) : nope
   ))
   ipcMain.handle('creation:open', (e, id: unknown, name?: CreationFile) => (
     fromMain(e) && creationId(id) && (name === undefined || CREATION_FILES.includes(name))

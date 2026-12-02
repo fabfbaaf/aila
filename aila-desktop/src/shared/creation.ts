@@ -2,8 +2,19 @@
 import type { AgentEngine } from './agent'
 
 export type CreationKind = 'proposal' | 'video'
-export type CreationAction = 'approve' | 'revise' | 'stop'
-export type CreationStatus = 'drafting' | 'review' | 'exporting' | 'done' | 'error'
+export type CreationAction = 'approve' | 'revise' | 'stop' | 'preview'
+export type CreationStatus = 'drafting' | 'review' | 'preparing-preview' | 'exporting' | 'done' | 'error'
+export type SceneVisual = 'title' | 'steps' | 'tiles' | 'quote'
+export interface ImageAsset { id: string; name: string }
+export interface SceneEdit {
+  narration: string
+  caption: string
+  visual: SceneVisual
+  labels: string[]
+  asset: string
+}
+export interface VideoScene extends Partial<SceneEdit> { title: string; caption: string; seconds: number }
+export const MAX_VIDEO_IMAGE_BYTES = 12 * 1024 * 1024
 
 export interface CreationBrief {
   kind: CreationKind
@@ -12,6 +23,10 @@ export interface CreationBrief {
   goal: string
   material: string
   frame: 'landscape' | 'portrait'
+  research?: boolean
+  narrated?: boolean
+  target_seconds?: number
+  assets?: ImageAsset[]
 }
 
 export interface ProposalDraft {
@@ -23,7 +38,7 @@ export interface ProposalDraft {
 
 export interface StoryboardDraft {
   title: string
-  scenes: { title: string; caption: string; seconds: number }[]
+  scenes: VideoScene[]
 }
 
 export interface Creation {
@@ -33,6 +48,8 @@ export interface Creation {
   status: CreationStatus
   draft: ProposalDraft | StoryboardDraft | null
   error: string
+  references?: { title: string; url: string }[]
+  preview?: string
 }
 
 export const CREATION_ID = /^[a-f0-9]{32}$/

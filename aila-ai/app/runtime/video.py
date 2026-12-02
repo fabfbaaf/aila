@@ -126,7 +126,7 @@ class VideoRuntime:
             raise ValueError("这个系统上需要已有的 Node.js 22+ 和 FFmpeg（含 ffprobe）才能渲染。")
         return [npm, *args], ffprobe, env
 
-    async def render(self, project: Path, output: Path) -> str:
+    async def render(self, project: Path, output: Path, *, require_audio: bool = False) -> str:
         """任务工具和作品页共用检查、渲染、验收和发布流程。"""
         cli, ffprobe, env = await self._command()
         report_progress("正在检查视频工程")
@@ -150,6 +150,8 @@ class VideoRuntime:
             duration = float(data.get("format", {}).get("duration", 0))
             if not video or duration <= 0 or not video.get("width") or not video.get("height"):
                 raise VideoError("渲染文件缺少有效的视频轨。")
+            if require_audio and not any(track.get("codec_type") == "audio" for track in data.get("streams", [])):
+                raise VideoError("渲染文件缺少旁白音轨。")
             # 同一个目标被两个任务同时选择时，只让先完成的写入。
             if sys.platform == "win32":
                 staged.rename(output)

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /** 方案和分镜各自保留历史，共用审稿、生成进度和模型选择控件。 */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import type { Creation, CreationAction, CreationFile, CreationKind, CreationStatus } from '../../../shared/creation'
+import { MAX_VIDEO_IMAGE_BYTES, type Creation, type CreationAction, type CreationFile, type CreationKind,
+  type CreationStatus, type ImageAsset, type SceneEdit, type SceneVisual, type VideoScene } from '../../../shared/creation'
 import type { AgentEngine, ModelGroup } from '../../../shared/agent'
 import { t } from '../i18n'
 import ModelPicker from '../agent/ModelPicker.vue'
@@ -16,6 +17,16 @@ const selected = ref('')
 const goal = ref('')
 const material = ref('')
 const frame = ref<'landscape' | 'portrait'>('landscape')
+const research = ref(false)
+const seconds = ref(60)
+const images = ref<ImageAsset[]>([])
+const uploading = ref(false)
+const editing = ref(-1)
+const edit = ref<SceneEdit>({ narration: '', caption: '', visual: 'title', labels: [], asset: '' })
+const graphicLabels = ref('')
+const visuals: Record<SceneVisual, string> = {
+  title: '图文', steps: '步骤图', tiles: '文字拼块', quote: '引文'
+}
 const groups = ref<ModelGroup[]>([])
 const pick = ref<ModelPick>(AILA)
 const loadingModels = ref(false)
@@ -31,12 +42,14 @@ const item = computed(() => items.value.find((entry) => entry.id === selected.va
 const video = computed(() => props.kind === 'video')
 const draft = computed(() => item.value?.draft)
 const running = (entry: Creation): boolean => entry.status === 'drafting' || entry.status === 'exporting'
+  || entry.status === 'preparing-preview'
 const ready = computed(() => groups.value.some((group) => group.engine === pick.value.engine && group.ready))
 const files = computed<CreationFile[]>(() => video.value
   ? ['demo.mp4', 'captions.srt', 'index.html', 'storyboard.json']
   : ['proposal.docx', 'presentation.pptx'])
 const statusText = (status: CreationStatus): string => ({
   drafting: t('正在写草稿…'), review: t('等你审稿'), exporting: t('正在制作文件…'),
+  'preparing-preview': t('正在准备视频预览…'),
   done: t('已导出'), error: t('待重试')
 })[status]
 
@@ -92,6 +105,7 @@ function select(id: string): void {
   selected.value = id
   feedback.value = ''
   error.value = ''
+  editing.value = -1
 }
 
 async function run(operation: () => Promise<Creation>): Promise<void> {
@@ -116,11 +130,55 @@ async function run(operation: () => Promise<Creation>): Promise<void> {
 }
 
 function start(): void {
-  if (!ready.value || !goal.value.trim()) return
+  if (!ready.value || !goal.value.trim() || uploading.value) return
   void run(() => source.start({
     kind: props.kind, engine: engineOf(pick.value), model: pick.value.value,
-    goal: goal.value.trim(), material: material.value.trim(), frame: frame.value
+    goal: goal.value.trim(), material: material.value.trim(), frame: frame.value,
+    ...(video.value ? { narrated: true, research: research.value, target_seconds: seconds.value, assets: images.value } : {})
   }))
+}
+
+async function addImages(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  if (uploading.value || busy.value || files.length === 0) return
+  if (images.value.length + files.length > 8 || files.some((file) => file.size > MAX_VIDEO_IMAGE_BYTES)) {
+    error.value = t('最多添加 8 张图片，每张不能超过 12 MB。')
+    return
+  }
+  uploading.value = true
+  error.value = ''
+  try {
+    for (const file of files) {
+      const asset = await source.image(file.name, await file.arrayBuffer())
+      if (!alive) return
+      if (!images.value.some((item) => item.id === asset.id)) images.value.push(asset)
+    }
+  } catch (err) {
+    if (alive) showError(err)
+  } finally {
+    uploading.value = false
+  }
+}
+
+function beginEdit(index: number, scene: VideoScene): void {
+  editing.value = index
+  edit.value = { narration: scene.narration ?? '', caption: scene.caption, visual: scene.visual ?? 'title',
+    labels: scene.labels ?? [], asset: scene.asset ?? '' }
+  graphicLabels.value = edit.value.labels.join('\n')
+}
+
+async function saveEdit(): Promise<void> {
+  if (!item.value) return
+  const key = item.value.id
+  const index = editing.value
+  const data = { ...edit.value, labels: graphicLabels.value.split('\n').map((part) => part.trim()).filter(Boolean) }
+  await run(async () => {
+    const result = await source.edit(key, index, data)
+    editing.value = -1
+    return result
+  })
 }
 
 function action(action: CreationAction): void {
@@ -133,6 +191,18 @@ async function openFile(file?: CreationFile): Promise<void> {
   if (!item.value || !source.open) return
   try {
     await source.open(item.value.id, file)
+  } catch (err) {
+    showError(err)
+  }
+}
+
+async function previewVideo(): Promise<void> {
+  if (!item.value?.preview) {
+    action('preview')
+    return
+  }
+  try {
+    await source.preview(item.value.id)
   } catch (err) {
     showError(err)
   }
@@ -175,7 +245,7 @@ onBeforeUnmount(() => {
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <form v-if="!item" class="form" @submit.prevent="start">
           <h2>{{ video ? t('做演示视频') : t('做方案和 PPT') }}</h2>
-          <p class="muted">{{ video ? t('审过分镜后，导出带屏幕字幕的文字动效视频。') : t('审过方案和幻灯片大纲后，导出 Word 和可编辑的 PPT。') }}</p>
+          <p class="muted">{{ video ? t('用主题或讲稿生成分镜，审稿后导出带旁白和字幕的视频。') : t('审过方案和幻灯片大纲后，导出 Word 和可编辑的 PPT。') }}</p>
           <label>
             {{ video ? t('演示什么？') : t('要解决什么问题？') }}
             <textarea v-model="goal" required maxlength="4000" rows="4"
@@ -192,6 +262,27 @@ onBeforeUnmount(() => {
               <option value="portrait">{{ t('竖屏 9:16') }}</option>
             </select>
           </label>
+          <div v-if="video" class="video-options">
+            <label>
+              {{ t('目标时长（秒）') }}
+              <input v-model.number="seconds" type="number" min="15" max="180" step="1" required />
+            </label>
+            <label class="check">
+              <input v-model="research" type="checkbox" />
+              {{ t('按主题联网查资料') }}
+            </label>
+            <label>
+              {{ uploading ? t('正在添加图片…') : t('添加本地图片（可选）') }}
+              <input type="file" accept="image/jpeg,image/png,image/webp" multiple :disabled="uploading || busy" @change="addImages" />
+            </label>
+            <ul v-if="images.length" class="asset-list">
+              <li v-for="image in images" :key="image.id">
+                <span>{{ image.name }}</span>
+                <button type="button" :aria-label="t('移除素材 {name}', { name: image.name })"
+                  :disabled="uploading || busy" @click="images = images.filter((asset) => asset.id !== image.id)">{{ t('移除') }}</button>
+              </li>
+            </ul>
+          </div>
           <div class="model-field">
             <span>{{ t('选模型') }}</span>
             <ModelPicker :groups="groups" :value="pick" :loading="loadingModels" inline
@@ -199,7 +290,7 @@ onBeforeUnmount(() => {
               @install="setup($event, 'install')" @login="setup($event, 'login')" />
             <small v-if="!ready && groups.length" class="muted">{{ t('先选一个可用的模型。') }}</small>
           </div>
-          <button type="submit" class="primary" :disabled="busy || !ready || !goal.trim()">
+          <button type="submit" class="primary" :disabled="busy || uploading || !ready || !goal.trim()">
             {{ video ? t('写分镜') : t('写方案草稿') }}
           </button>
         </form>
@@ -232,11 +323,51 @@ onBeforeUnmount(() => {
             </section>
           </template>
           <section v-else-if="draft && 'scenes' in draft">
+            <div v-if="item.references?.length" class="source-list">
+              <h3>{{ t('资料来源') }}</h3>
+              <ul>
+                <li v-for="reference in item.references" :key="reference.url">
+                  <a :href="reference.url" target="_blank" rel="noopener noreferrer">{{ reference.title || reference.url }}</a>
+                </li>
+              </ul>
+            </div>
             <h3>{{ t('分镜') }}</h3>
             <ol>
               <li v-for="(scene, i) in draft.scenes" :key="i" class="draft-block">
-                <b>{{ scene.title }}</b><small class="muted duration">{{ t('{n} 秒', { n: scene.seconds }) }}</small>
+                <b>{{ scene.title }}</b><small class="muted duration">
+                  {{ item.brief.narrated ? t('约 {n} 秒', { n: scene.seconds }) : t('{n} 秒', { n: scene.seconds }) }}
+                </small>
                 <p>{{ scene.caption }}</p>
+                <p v-if="scene.narration" class="muted">{{ scene.narration }}</p>
+                <button v-if="item.brief.narrated && item.status === 'review' && editing !== i" type="button"
+                  :disabled="busy" @click="beginEdit(i, scene)">{{ t('改这一镜') }}</button>
+                <form v-if="editing === i && item.status === 'review'" class="scene-edit" @submit.prevent="saveEdit">
+                  <label>{{ t('旁白') }}<textarea v-model="edit.narration" required maxlength="280" rows="3" /></label>
+                  <label>{{ t('画面说明') }}<input v-model="edit.caption" required maxlength="140" /></label>
+                  <label v-if="item.brief.assets?.length">
+                    {{ t('画面素材') }}
+                    <select v-model="edit.asset">
+                      <option value="">{{ t('使用内置样式') }}</option>
+                      <option v-for="asset in item.brief.assets" :key="asset.id" :value="asset.id">{{ asset.name }}</option>
+                    </select>
+                  </label>
+                  <template v-if="!edit.asset">
+                    <label>
+                      {{ t('画面样式') }}
+                      <select v-model="edit.visual">
+                        <option v-for="(label, name) in visuals" :key="name" :value="name">{{ t(label) }}</option>
+                      </select>
+                    </label>
+                    <label v-if="edit.visual !== 'title'">
+                      {{ t('画面元素（每行一项）') }}
+                      <textarea v-model="graphicLabels" maxlength="800" rows="3" />
+                    </label>
+                  </template>
+                  <div class="actions">
+                    <button type="submit" class="primary" :disabled="busy">{{ t('保存这一镜') }}</button>
+                    <button type="button" :disabled="busy" @click="editing = -1">{{ t('取消') }}</button>
+                  </div>
+                </form>
               </li>
             </ol>
           </section>
@@ -249,8 +380,11 @@ onBeforeUnmount(() => {
               <textarea v-model="feedback" maxlength="4000" rows="3" :placeholder="t('哪些地方要改？')" />
             </label>
             <div class="actions">
-              <button :disabled="busy" @click="action('revise')">{{ draft ? t('重写草稿') : t('重试生成') }}</button>
-              <button v-if="draft" class="primary" :disabled="busy" @click="action('approve')">{{ t('确认并导出') }}</button>
+              <button :disabled="busy || editing >= 0" @click="action('revise')">{{ draft ? t('重写草稿') : t('重试生成') }}</button>
+              <button v-if="draft && item.brief.narrated" :disabled="busy || editing >= 0" @click="previewVideo">
+                {{ item.preview ? t('播放视频预览') : t('准备视频预览') }}
+              </button>
+              <button v-if="draft" class="primary" :disabled="busy || editing >= 0" @click="action('approve')">{{ t('确认并导出') }}</button>
             </div>
           </div>
           <div v-else-if="item.status === 'done'" class="actions">
@@ -290,12 +424,18 @@ ol, ul { padding-left: 22px; }
 .error { color: var(--ui-danger, #ef8c8c); margin-bottom: 10px; }
 label, .model-field { display: grid; gap: 6px; min-width: 0; }
 .model-field { justify-items: start; }
-textarea, select { font: inherit; color: inherit; width: 100%; padding: 9px 10px; box-sizing: border-box;
+.video-options, .scene-edit { display: grid; gap: 10px; margin: 8px 0; }
+.check { display: flex; gap: 8px; align-items: center; }
+.asset-list { margin-block: 0; display: grid; gap: 5px; }
+.asset-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.source-list { margin-bottom: 18px; }
+.source-list a { color: var(--ui-accent); }
+textarea, select, input:not([type=file],[type=checkbox]) { font: inherit; color: inherit; width: 100%; padding: 9px 10px; box-sizing: border-box;
   background: var(--ui-panel); border: 1px solid var(--ui-line); border-radius: 8px; }
 textarea { resize: vertical; line-height: 1.55; }
 button, .actions a { font: inherit; color: inherit; cursor: pointer; background: var(--ui-panel); text-decoration: none;
   border: 1px solid var(--ui-line); border-radius: 8px; padding: 8px 12px; }
-button:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--ui-accent); }
+button:focus-visible, textarea:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--ui-accent); }
 button:disabled { cursor: default; opacity: .55; }
 .primary { color: var(--ui-accent); border-color: var(--ui-accent); justify-self: start; }
 .new { width: 100%; }
