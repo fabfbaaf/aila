@@ -7,6 +7,7 @@
 - 记忆：<背景> 已经放在最新一句话前面，原样交过去
 - 连续对话：会话留着，下一句只发新的那句；对不上（艾拉重启了、换了对话、技能包开关变了）就开新会话，
   把最近的对话当前情提要一起发过去
+- 截图：ACP 声明能接收图片就用图块，同时附本机 OCR；其他 Agent 只收到文字
 - 艾拉的工具（搜网页、提醒、打开页面……）：用 MCP 挂给它（POST /chat/bridge，只认这个大脑的令牌）。
   它调用时，stream() 把调用交回 run_agent（就像模型说「我要调这个工具」），run_agent 照常确认、执行，
   结果在下一次 stream() 交回给它，它接着往下说
@@ -27,7 +28,7 @@ from typing import Any, AsyncIterator, Callable
 import acp
 from acp import schema
 
-from .llm import Message, ToolCall
+from .llm import ImageToolResult, Message, ToolCall
 from .runtime.external import _deferred, _options_of
 from .runtime.localagents import ENGINES, AdapterMissing, install_adapters, launch
 
@@ -49,6 +50,8 @@ def _tools_note(deferred: bool, specs: list[dict[str, Any]]) -> str:
 
 
 BACKGROUND = re.compile(r"^<背景>.*?</背景>\s*", re.S)
+JPEG_DATA = "data:image/jpeg;base64,"
+PromptBlock = schema.TextContentBlock | schema.ImageContentBlock
 
 
 class BrainError(Exception):
@@ -95,6 +98,7 @@ class AgentBrain:
         self._spawn, self._launch = spawn, launcher
         self._model = model  # 设置里选的模型（空 = 它自己的默认）
         self.options: list[dict[str, Any]] = []  # 它给的模型（开会话时拿到）
+        self.image_input: bool | None = None  # 第一次握手后才知道适配器能不能收图
         self._stack: AsyncExitStack | None = None
         self._conn: Any = None
         self._sid = ""
@@ -103,7 +107,7 @@ class AgentBrain:
         self._specs: list[dict[str, Any]] = []  # 这次给它的艾拉的工具（MCP 格式）
         self._queue: asyncio.Queue[Any] | None = None
         self._turn: asyncio.Future[Any] | None = None
-        self._pending: dict[str, asyncio.Future[str]] = {}
+        self._pending: dict[str, asyncio.Future[str | ImageToolResult]] = {}
         self._titles: dict[str, str] = {}  # 它的工具调用编号 → 名字（批准请求里可能不带名字）
         self._n = 0
         self._lock = asyncio.Lock()
@@ -119,7 +123,9 @@ class AgentBrain:
             for m in waiting:  # 上次停在工具上：run_agent 执行完了，结果交回给它
                 fut = self._pending.pop(str(m["tool_call_id"]))
                 if not fut.done():
-                    fut.set_result(str(m.get("content", "")))
+                    text = str(m.get("content", ""))
+                    image = m.get("aila_image")
+                    fut.set_result(ImageToolResult(text, image) if self.image_input and isinstance(image, str) else text)
         else:
             await self._start(messages, tools or [])
         try:
@@ -148,27 +154,32 @@ class AgentBrain:
             system = next((str(m["content"]) for m in messages if m.get("role") == "system"), "")
             specs = [_mcp_spec(t) for t in tools if t.get("type") == "function"]
             signature = json.dumps([system, [s["name"] for s in specs]], ensure_ascii=False)
-            users = [_strip(str(m.get("content", ""))) for m in messages if m.get("role") == "user"]
-            last = str(next(m["content"] for m in reversed(messages) if m.get("role") == "user"))
+            users = [_strip(_prompt_text(m.get("content", ""))) for m in messages if m.get("role") == "user"]
+            last = next(m["content"] for m in reversed(messages) if m.get("role") == "user")
             fresh = (self._conn is None or signature != self._signature
                      or users[:-1][-3:] != self._said_users[-3:] or len(users) <= 1 and bool(self._said_users))
             self._specs = specs
             if fresh:
                 await self._open(system, signature)
-                prompt = _recap(messages) + last
             else:
                 await self._apply_model()  # 聊着聊着在设置里换了模型
-                prompt = last
+            recap = _recap_turns(messages) if fresh else []
+            prompt: list[PromptBlock] = [schema.TextContentBlock(type="text", text=_recap_text(recap) + _prompt_text(last))]
+            if self.image_input:
+                for turn in recap:
+                    if turn["role"] == "user":
+                        prompt.extend(_prompt_images(turn["content"]))
+                prompt.extend(_prompt_images(last))
             self._said_users = users
             self._queue = asyncio.Queue()
             self._pending.clear()
             self._turn = asyncio.ensure_future(self._prompt(prompt))
 
-    async def _prompt(self, text: str) -> None:
+    async def _prompt(self, prompt: list[PromptBlock]) -> None:
         assert self._queue is not None
         try:
             self._spoke = self._refused = False
-            res = await self._conn.prompt(session_id=self._sid, prompt=[schema.TextContentBlock(type="text", text=text)])
+            res = await self._conn.prompt(session_id=self._sid, prompt=prompt)
             if self._refused and not self._spoke and str(res.stop_reason) == "end_turn":
                 # 它想用自己的工具（被拒了）然后一句话没说就结束了：提醒它一次该用哪些工具，做不了就直说
                 self._refused = False
@@ -219,13 +230,15 @@ class AgentBrain:
             stack = AsyncExitStack()
             try:
                 conn, _ = await stack.enter_async_context(self._spawn(lambda _a: _Bridge(self), node, *args, env=env, cwd=str(home)))
-                await asyncio.wait_for(conn.initialize(protocol_version=acp.PROTOCOL_VERSION,
-                                                       client_capabilities=schema.ClientCapabilities(),
-                                                       client_info=schema.Implementation(name="aila", version="0.3")), INIT_TIMEOUT)
+                init = await asyncio.wait_for(conn.initialize(protocol_version=acp.PROTOCOL_VERSION,
+                                                              client_capabilities=schema.ClientCapabilities(),
+                                                              client_info=schema.Implementation(name="aila", version="0.3")), INIT_TIMEOUT)
             except BaseException:
                 await stack.aclose()
                 raise
             self._stack, self._conn = stack, conn
+            capabilities = init.agent_capabilities.prompt_capabilities if init.agent_capabilities else None
+            self.image_input = capabilities is not None and capabilities.image is True
         mode = self.engine.persona_mode  # Claude Code 整个换掉；Codex、Antigravity 只能接在它原来的后面
         servers = []
         if self.base_url:
@@ -273,6 +286,7 @@ class AgentBrain:
 
     async def close(self) -> None:
         stack, self._stack, self._conn = self._stack, None, None
+        self.image_input = None
         if stack is not None:
             try:
                 await stack.aclose()
@@ -319,7 +333,7 @@ class AgentBrain:
             return schema.RequestPermissionResponse(outcome=schema.DeniedOutcome(outcome="cancelled"))
         return schema.RequestPermissionResponse(outcome=schema.AllowedOutcome(option_id=option.option_id, outcome="selected"))
 
-    async def tool_call(self, name: str, args: dict[str, Any]) -> str:
+    async def tool_call(self, name: str, args: dict[str, Any]) -> str | ImageToolResult:
         """它通过 MCP 调艾拉的工具：交给 run_agent（确认、执行），等结果"""
         if self._queue is None or self._turn is None or self._turn.done():
             return "现在不在对话里，这个工具没有执行。"
@@ -328,7 +342,7 @@ class AgentBrain:
         self._spoke = True  # 用了艾拉的工具也算有交代
         self._n += 1
         call_id = f"brain-{self._n}"
-        fut: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        fut: asyncio.Future[str | ImageToolResult] = asyncio.get_running_loop().create_future()
         self._pending[call_id] = fut
         self._queue.put_nowait(ToolCall(call_id, name, json.dumps(args, ensure_ascii=False)))
         try:
@@ -351,13 +365,35 @@ def _strip(text: str) -> str:
     return BACKGROUND.sub("", text).strip()
 
 
-def _recap(messages: list[Message]) -> str:
-    """开新会话时：最近的对话当前情提要（它之前没听过的）"""
-    turns = [m for m in messages if m.get("role") in ("user", "assistant") and str(m.get("content", "")).strip()][:-1]
-    turns = turns[-CONTEXT_TURNS:]
+def _prompt_text(content: Any) -> str:
+    if isinstance(content, list):
+        return "\n".join(part["text"] for part in content if part["type"] == "text")
+    return str(content)
+
+
+def _prompt_images(content: Any) -> list[schema.ImageContentBlock]:
+    """对话层已限制图片数量，且只会交来重新编码的 JPEG。"""
+    if not isinstance(content, list):
+        return []
+    blocks = []
+    for part in content:
+        if part["type"] == "image_url":
+            url = part["image_url"]["url"]
+            if url.startswith(JPEG_DATA):
+                blocks.append(schema.ImageContentBlock(type="image", mime_type="image/jpeg", data=url[len(JPEG_DATA):]))
+    return blocks
+
+
+def _recap_turns(messages: list[Message]) -> list[Message]:
+    """开新会话时：把最近的对话当前情提要。"""
+    turns = [m for m in messages if m.get("role") in ("user", "assistant")][:-1]
+    return [m for m in turns if _prompt_text(m.get("content", "")).strip()][-CONTEXT_TURNS:]
+
+
+def _recap_text(turns: list[Message]) -> str:
     if not turns:
         return ""
-    lines = [("对方：" if m["role"] == "user" else "你：") + _strip(str(m["content"]))[:600] for m in turns]
+    lines = [("对方：" if m["role"] == "user" else "你：") + _strip(_prompt_text(m["content"]))[:600] for m in turns]
     return "（前面聊过的，接着聊就好，不用复述）\n" + "\n".join(lines) + "\n\n"
 
 

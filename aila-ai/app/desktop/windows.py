@@ -36,7 +36,7 @@ class WindowsDesktop:
                     str(executable), "-NoProfile", "-NonInteractive", "-Sta", "-Command",
                     "& ([ScriptBlock]::Create([IO.File]::ReadAllText($env:AILA_DESKTOP_SCRIPT)))",
                     stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-                    creationflags=0x08000000, limit=8 * 1024 * 1024,
+                    creationflags=0x08000000, limit=65 * 1024 * 1024,  # 1600 万物理像素的无损截图传给本机遮罩
                     env={**os.environ, "AILA_DESKTOP_SCRIPT": str(SCRIPT)},
                 )
             except OSError as err:

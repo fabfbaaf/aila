@@ -18,7 +18,7 @@ from ..agent import run_agent
 from ..confirm import Confirmations
 from ..extension_extras import motions_prompt
 from ..deps import get_confirmations, get_embedder, get_memory_store, get_model, get_registry, status
-from ..llm import ChatModel, Message, classify_error
+from ..llm import ChatModel, ImageToolResult, Message, classify_error
 from ..memory import Memory, Turn
 from ..memory.extract import extract_turn
 from ..discoveries import Discoveries, mock_topics
@@ -36,7 +36,7 @@ from ..sse import with_heartbeat
 from ..tags import Event
 from ..tools import SkillRegistry
 from ..tools.memory import RECALL, Recall
-from ..vision import ChatContent, ImagePart, apply_image_budget, as_text, chat_can_see, join_content, load_chat_image, prepare_image
+from ..vision import ChatContent, ImagePart, apply_image_budget, as_text, chat_accepts_images, join_content, load_chat_image, prepare_image
 
 log = logging.getLogger("aila")
 router = APIRouter()
@@ -207,17 +207,19 @@ async def chat(
     s = deps.settings
     # 只把浏览器状态放进这一轮的背景，固定的系统提示词继续命中前缀缓存。
     off_record = req.messages[-1].private
-    toolbox = await asyncio.to_thread(registry.toolbox, {**req.skills, "memory": False} if off_record else req.skills)
+    skill_flags = {**req.skills, "memory": False} if off_record else req.skills
+    toolbox = await asyncio.to_thread(registry.toolbox, skill_flags)
     context = await memory_context(req, embedder, store, await asyncio.to_thread(herself_note))
     if "browser_read" in toolbox.names and deps.get_browser().is_open:
         context += "\n内置浏览器已打开。继续在网页上操作时先用 browser_read 读取当前标签页。"
     # 扩展包带的动作：系统提示词里列出来（装卸扩展时才变，平时前缀不变），标签解析也认
     motions = deps.get_extensions().motions()
-    # 本机 Agent 仍走 OCR，避免把 data URL 塞进它的文字会话和回顾。
+    native_brain = deps.get_chat_brain()
+    vision = chat_accepts_images(s, agent_image_input=native_brain.image_input if native_brain else False)
     messages = await asyncio.to_thread(
         build_messages, req.messages, s.max_history, context,
         system_prompt(s.persona_style, s.persona_call, s.persona_catchphrase, s.language, read_profile(s.data_dir))
-        + motions_prompt(motions), vision=chat_can_see(s),
+        + motions_prompt(motions), vision=vision,
     )
     # 滑出对话窗口的那段：后台写成摘要存进记忆库（以后每次带上最新的一份）
     start = window_start(len(req.messages), s.max_history)
@@ -227,7 +229,7 @@ async def chat(
         except Exception as err:
             log.warning("安排对话摘要失败：%s", err)
     # 对话的大脑：设置里选了本机的 Codex / Claude Code 就交给它想（app/brain.py），流程、工具、确认都不变
-    brain = deps.get_chat_brain() or model
+    brain = native_brain or model
 
     # 记忆工具要知道现在记着哪些（同一件事改原来那条、按意思找要忘掉的）。在这里设，不在 events() 里：
     # with_heartbeat 每一步都在新的 task 里推进生成器，生成器里设的上下文变量下一步就没了；这里设的会被那些 task 复制过去
@@ -235,7 +237,14 @@ async def chat(
 
     async def events() -> AsyncIterator[str]:
         try:
-            async for event in run_agent(brain, messages, toolbox, confirms, frozenset(m.name for m in motions)):
+            chat_tools = toolbox
+            if "desktop_read" in toolbox.names:
+                if native_brain and native_brain.image_input is None:
+                    await native_brain.models()  # 先握手，再发布工具列表
+                capable = native_brain.image_input is True if native_brain else False
+                if chat_accepts_images(s, agent_image_input=capable):
+                    chat_tools = await asyncio.to_thread(registry.toolbox, skill_flags, vision=True)
+            async for event in run_agent(brain, messages, chat_tools, confirms, frozenset(m.name for m in motions)):
                 yield sse(event)
             yield sse({"type": "done"})
         except (BrainError, LocalAgentError) as err:  # 本机 Agent 没登录、额度用完、断开了：原话告诉你
@@ -300,8 +309,10 @@ def prepare_paste(data: str, vision: bool) -> dict[str, str]:
 @router.post("/chat/ocr")
 async def chat_ocr(req: OcrIn) -> dict[str, str]:
     """粘贴截图在本机预处理，等用户发出消息才会调用模型。"""
+    brain = deps.get_chat_brain()
+    vision = chat_accepts_images(deps.settings, agent_image_input=brain.image_input if brain else False)
     try:
-        return await asyncio.to_thread(prepare_paste, req.image, chat_can_see(deps.settings))
+        return await asyncio.to_thread(prepare_paste, req.image, vision)
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err)) from err
     except ImportError as err:
@@ -477,6 +488,11 @@ async def chat_bridge(request: Request) -> Response:
         return ok({"tools": brain.specs})
     if method == "tools/call":
         args = params.get("arguments") or {}
-        text = await brain.tool_call(str(params.get("name", "")), args if isinstance(args, dict) else {})
-        return ok({"content": [{"type": "text", "text": text}], "isError": False})
+        result = await brain.tool_call(str(params.get("name", "")), args if isinstance(args, dict) else {})
+        if isinstance(result, ImageToolResult):
+            header, _, data = result.image.partition(",")
+            return ok({"content": [{"type": "text", "text": result.text},
+                                   {"type": "image", "data": data, "mimeType": header[5:].removesuffix(";base64")}],
+                       "isError": False})
+        return ok({"content": [{"type": "text", "text": result}], "isError": False})
     return JSONResponse({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"unknown method {method}"}})
