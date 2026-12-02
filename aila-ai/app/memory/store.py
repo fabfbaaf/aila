@@ -34,7 +34,7 @@ import numpy as np
 
 from ..knowledge.store import _fts_query
 from .embedder import Embedder
-from .recall import Memory
+from .recall import Memory, MemoryVersion
 
 CANDIDATES = 20
 RRF_K = 60
@@ -44,6 +44,7 @@ COMMON = 0.2
 # 每个范围（对话、某个项目）最多留这么多条经历，多了删最早的
 MAX_EPISODES = 300
 FACT, EPISODE, PROJECT = "fact", "episode", "project"
+ARCHIVED_FACT = "archived_fact"
 
 SCHEMA = """
 create table if not exists entries (
@@ -108,28 +109,34 @@ class MemoryStore:
         """桌面端的全部记忆对齐过来：没了的删、新的和改过的写进去。返回改了几条"""
         wanted = {m.id: m for m in memories}
         with self._lock:
-            have = {r[0]: (r[1], r[2]) for r in self._db.execute("select id, content, meta from entries where kind = ?", (FACT,))}
+            have = {r[0]: (r[1], r[2], r[3]) for r in self._db.execute(
+                "select id, content, meta, kind from entries where kind in (?, ?)", (FACT, ARCHIVED_FACT))}
         gone = [i for i in have if i not in wanted]
-        changed = [m for m in wanted.values() if have.get(m.id) != (m.content, _fact_meta(m))]
+        changed = [(m, ARCHIVED_FACT if m.archived_at else FACT) for m in wanted.values()]
+        changed = [(m, kind) for m, kind in changed if have.get(m.id) != (m.content, _fact_meta(m), kind)]
         if not gone and not changed:
             return 0
-        vectors = self._embed([m.content for m in changed])
+        current = [m.content for m, kind in changed if kind == FACT]
+        encoded = self._embed(current)
+        vectors = iter(encoded) if encoded is not None else iter(())
         now = time.time()
         with self._lock, self._db:
             for i in gone:
                 self._delete(i)
-            for n, m in enumerate(changed):
+            for m, kind in changed:
                 updated = m.updated_at.timestamp() if m.updated_at else now
-                self._put(Entry(m.id, FACT, "", m.content, json.loads(_fact_meta(m)), updated),
-                          vectors[n] if vectors is not None else None)
+                self._put(Entry(m.id, kind, "", m.content, json.loads(_fact_meta(m)), updated),
+                          next(vectors, None) if kind == FACT else None)
             self._vectors = None
         return len(gone) + len(changed)
 
     def facts(self) -> list[Memory]:
         out = []
-        for e in self._list("select id, kind, scope, content, meta, updated_at from entries where kind = ? order by updated_at desc", (FACT,)):
+        for e in self._list("select id, kind, scope, content, meta, updated_at from entries where kind in (?, ?) order by updated_at desc",
+                            (FACT, ARCHIVED_FACT)):
             out.append(Memory(e.id, e.content, str(e.meta.get("kind", "other")), _time(e.meta.get("expires")),
-                              datetime.fromtimestamp(e.updated_at).astimezone()))
+                              datetime.fromtimestamp(e.updated_at).astimezone(), _time(e.meta.get("archived")),
+                              tuple(_versions(e.meta.get("history", [])))))
         return out
 
     def add_episode(self, scope: str, content: str, meta: dict[str, Any] | None = None) -> Entry:
@@ -297,7 +304,8 @@ class MemoryStore:
         cur = self._db.execute(
             "insert into entries (id, kind, scope, content, meta, created_at, updated_at, embedding) values (?, ?, ?, ?, ?, ?, ?, ?)",
             (e.id, e.kind, e.scope, e.content, json.dumps(e.meta, ensure_ascii=False, sort_keys=True), time.time(), e.updated_at, blob))
-        self._db.execute("insert into entries_fts (rowid, body) values (?, ?)", (cur.lastrowid, e.content))
+        if e.kind != ARCHIVED_FACT:  # 归档另查，不能占普通回想的排名或候选位置
+            self._db.execute("insert into entries_fts (rowid, body) values (?, ?)", (cur.lastrowid, e.content))
 
     def _delete(self, entry_id: str) -> bool:
         row = self._db.execute("select rid from entries where id = ?", (entry_id,)).fetchone()
@@ -343,7 +351,8 @@ class MemoryStore:
     def _backfill(self, embedder: Embedder) -> None:
         """向量模型没加载好时存进来的，补上向量"""
         with self._lock:
-            rows = self._db.execute("select rid, content from entries where embedding is null limit 500").fetchall()
+            rows = self._db.execute("select rid, content from entries where embedding is null and kind != ? limit 500",
+                                    (ARCHIVED_FACT,)).fetchall()
         if not rows:
             return
         vectors = embedder.embed([r[1] for r in rows])
@@ -368,8 +377,27 @@ def message_hash(role: str, content: str, before: str = "") -> str:
 
 
 def _fact_meta(m: Memory) -> str:
-    return json.dumps({"kind": m.kind, "expires": m.expires_at.isoformat() if m.expires_at else None},
-                      ensure_ascii=False, sort_keys=True)
+    meta: dict[str, Any] = {"kind": m.kind, "expires": m.expires_at.isoformat() if m.expires_at else None}
+    if m.archived_at:
+        meta["archived"] = m.archived_at.isoformat()
+    if m.history:
+        meta["history"] = [version_json(v) for v in m.history]
+    return json.dumps(meta, ensure_ascii=False, sort_keys=True)
+
+
+def version_json(v: MemoryVersion) -> dict[str, Any]:
+    return {"content": v.content, "kind": v.kind, "expiresAt": v.expires_at.isoformat() if v.expires_at else None,
+            "updatedAt": v.updated_at.isoformat(), "replacedAt": v.replaced_at.isoformat()}
+
+
+def _versions(rows: Any) -> Iterable[MemoryVersion]:
+    if not isinstance(rows, list):
+        return
+    for row in rows:
+        if isinstance(row, dict) and isinstance(row.get("content"), str):
+            updated, replaced = _time(row.get("updatedAt")), _time(row.get("replacedAt"))
+            if updated and replaced:
+                yield MemoryVersion(row["content"], str(row.get("kind", "other")), _time(row.get("expiresAt")), updated, replaced)
 
 
 def _json(text: str) -> dict[str, Any]:

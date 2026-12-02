@@ -60,6 +60,15 @@ export interface RemoteChanges {
 
 export type MemoryKind = 'profile' | 'preference' | 'event' | 'other'
 
+/** 以前用过的记忆版本。replacedAt 是它何时被换掉。 */
+export interface MemoryVersion {
+  content: string
+  kind: MemoryKind
+  expiresAt?: string | null
+  updatedAt: string
+  replacedAt: string
+}
+
 /** 她记得的一件事。dirty：本地改过、还没传上去 */
 export interface StoredMemory {
   id: string
@@ -72,6 +81,8 @@ export interface StoredMemory {
   seq?: number
   deleted?: boolean
   dirty?: boolean
+  archivedAt?: string | null
+  history?: MemoryVersion[]
 }
 
 /** AI 服务整理出来的记忆操作 */
@@ -79,6 +90,14 @@ export type MemoryOp =
   | { op: 'add'; content: string; kind: MemoryKind; expiresAt: string | null }
   | { op: 'update'; id: string; content: string; kind: MemoryKind; expiresAt: string | null }
   | { op: 'delete'; id: string }
+
+export type MemoryMaintenanceReason = 'expired' | 'duplicate' | 'superseded'
+
+export interface MemoryMaintenanceView {
+  at: string
+  undone: boolean
+  changes: { content: string; reason: MemoryMaintenanceReason }[]
+}
 
 export const DEFAULT_SERVER_URL = 'http://127.0.0.1:8790'
 

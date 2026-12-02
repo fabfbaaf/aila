@@ -19,8 +19,8 @@ import { ApiError, CloudApi, NetworkError, type TokenResponse } from './api'
 import { HistoryStore } from './history'
 import { forAi, MemoryKeeper, type ExtractRequest, type MemoryForAi } from './keeper'
 import { onSaveProblem, saveProblems, type SaveProblem } from './persist'
-import { MemoryStore } from './memories'
-import { memoryLabel, undoOp } from '../../shared/memoryChip'
+import { MemoryStore, type MemoryChange } from './memories'
+import { memoryLabel } from '../../shared/memoryChip'
 import { SyncEngine, type SocketLike } from './sync'
 import { tm } from '../lang'
 
@@ -119,7 +119,7 @@ export class Account {
 
   /** 每次对话带给 AI 服务的记忆（它会挑出相关的几条） */
   memoriesForChat(): MemoryForAi[] {
-    return forAi(this.memories.list())
+    return forAi(this.memories.list(true), true)
   }
 
   skillOverrides(): SkillOverrides {
@@ -133,7 +133,9 @@ export class Account {
   }
 
   deleteMemory(id: string): void {
-    if (this.memories.delete(id)) this.memoriesChanged()
+    if (!this.memories.delete(id)) return
+    this.memories.saveNow()
+    this.memoriesChanged()
   }
 
   /** 你在记忆页自己加的、改的（和她整理出来的一样同步到别的设备、推给 AI 服务） */
@@ -144,16 +146,25 @@ export class Account {
   }
 
   /** 她在对话里当场记、忘的一件事：执行，返回显示的话和撤销用的操作（没变化返回 null） */
-  applyChatMemory(op: MemoryOp): { label: string; undo: MemoryOp | null } | null {
+  applyChatMemory(op: MemoryOp): { label: string; undo: MemoryChange } | null {
     const done = this.memories.applyOne(op)
     if (!done) return null
     this.memoriesChanged()
-    return { label: memoryLabel(op, done.before), undo: undoOp(op, done.before, done.addedId) }
+    return { label: memoryLabel(op, done.before), undo: done }
+  }
+
+  undoMemory(change: MemoryChange): boolean {
+    if (!this.memories.restoreChanges([change], true)) return false
+    this.memoriesChanged()
+    return true
   }
 
   forgetEverything(): number {
     const n = this.memories.deleteAll()
-    if (n) this.memoriesChanged()
+    if (n) {
+      this.memories.saveNow()
+      this.memoriesChanged()
+    }
     return n
   }
 
@@ -287,7 +298,7 @@ export class Account {
         }
       }
       this.deps.onRemote(changes)
-      if (changes.memories) this.deps.onMemories(this.memories.list())
+      if (changes.memories) this.deps.onMemories(this.memories.list(true))
       this.notify()
     }
     engine.onSessionProblem = (err) => {
@@ -316,9 +327,10 @@ export class Account {
     this.notify()
   }
 
-  private memoriesChanged(): void {
+  /** 本地记忆已写好：通知同步、AI 服务和界面。 */
+  memoriesChanged(): void {
     this.engine?.localChanged()
-    this.deps.onMemories(this.memories.list())
+    this.deps.onMemories(this.memories.list(true))
   }
 
   private saveRefreshToken(token: string): void {

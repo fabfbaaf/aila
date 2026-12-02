@@ -175,12 +175,15 @@ export class SyncEngine {
       if (!this.running) return
       try {
         const res = m.deleted ? await this.deps.api.deleteMemory(m.id) : await this.deps.api.putMemory(m)
-        store.markSynced(m.id, res.seq)
+        if (!this.running) return
+        store.markSynced(m.id, res.seq, m)
       } catch (err) {
+        if (!this.running) return
         if (!(err instanceof ApiError)) throw err
-        if (err.status === 410) store.markGone(m.id) // 别的电脑已经删了：删除优先，放弃本地修改
-        else if (err.status === 404 && m.deleted) store.markSynced(m.id, 0) // 云端本来就没有
-        else if (err.status === 400) store.markSynced(m.id, -1) // 云端不收，只留在本地
+        if (err.status === 410) {
+          if (store.markGone(m.id)) this.onRemote({ added: [], removed: [], settings: [], memories: true })
+        } else if (err.status === 404 && m.deleted) store.markSynced(m.id, 0, m) // 云端本来就没有
+        else if (err.status === 400) store.markSynced(m.id, -1, m) // 云端不收，只留在本地
         else throw err
       }
     }
@@ -191,6 +194,7 @@ export class SyncEngine {
     let page
     do {
       page = await this.deps.api.sync(this.deps.getLastSeq(), PULL_PAGE)
+      if (!this.running) return
       for (const c of page.changes) this.apply(c, changes)
       this.deps.setLastSeq(page.nextSince)
     } while (page.hasMore && this.running)

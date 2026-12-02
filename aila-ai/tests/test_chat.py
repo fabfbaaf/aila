@@ -88,6 +88,35 @@ def test_system_prompt_is_sent_first(client: TestClient) -> None:
     assert model.received[-1]["content"].endswith("</背景>\n\n在吗")
 
 
+def test_background_includes_past_memories_only_on_relevant_historical_questions(client: TestClient) -> None:
+    model = FakeModel(["知道了"])
+    use_model(model)
+    stamp = "2026-11-19T12:00:00Z"
+    version = {"content": "用户在甲公司上班", "kind": "profile", "updatedAt": stamp, "replacedAt": stamp}
+    memories = [
+        {"id": "job", "content": "用户在乙公司上班", "kind": "profile", "history": [version]},
+        {"id": "older-job", "content": "用户在丙公司上班", "archivedAt": stamp},
+        {"id": "past-pet", "content": "用户养了一只金毛", "archivedAt": stamp},
+    ]
+    for question in ("我在哪上班", "我以前养过什么宠物", "提交之前检查上班记录", "我以前住在哪"):
+        response = client.post("/chat", json={"messages": [{"role": "user", "content": question}], "memories": memories})
+        assert response.status_code == 200
+        background = model.received[-1]["content"].split("</背景>", 1)[0]
+        assert "甲公司" not in background and "丙公司" not in background
+
+    response = client.post("/chat", json={"messages": [{"role": "user", "content": "我以前在哪上班"}], "memories": memories})
+    assert response.status_code == 200
+    background = model.received[-1]["content"].split("</背景>", 1)[0]
+    assert "乙公司" in background
+    assert "以前的记忆" in background
+    assert "甲公司" in background and "丙公司" in background
+    assert "金毛" not in background
+
+    facts = client.get("/memory/facts").json()["memories"]
+    assert next(m for m in facts if m["id"] == "job")["history"][0]["content"] == version["content"]
+    assert next(m for m in facts if m["id"] == "older-job")["archivedAt"]
+
+
 def test_model_failure_becomes_error_event(client: TestClient) -> None:
     use_model(FakeModel(["说到一半"], fail=RuntimeError("boom")))
     events = parse_sse(client.post("/chat", json={"messages": [{"role": "user", "content": "hi"}]}).text)

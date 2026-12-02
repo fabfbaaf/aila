@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import type { AccountStatus, StoredMemory } from '../../../shared/cloud'
+import type { AccountStatus, MemoryMaintenanceView, StoredMemory } from '../../../shared/cloud'
 import type { VoicePrefs } from '../../../shared/settings'
 import { bridge } from '../platform/bridge'
 import { t } from '../i18n'
@@ -11,6 +11,7 @@ import { t } from '../i18n'
 export const store = reactive({
   account: null as AccountStatus | null,
   memories: [] as StoredMemory[],
+  memoryMaintenance: null as MemoryMaintenanceView | null,
   voice: { wake: false, speak: true, watch: false } as VoicePrefs,
   knowledgeBusy: '',
   modelPath: null as string | null
@@ -24,14 +25,16 @@ export async function startStore(): Promise<void> {
   const api = bridge
   api.onAccountStatus((s) => (store.account = s))
   api.onMemoryChanged((list) => (store.memories = list))
+  api.onMemoryMaintenanceChanged((report) => (store.memoryMaintenance = report))
   api.onVoiceState((v) => (store.voice = v))
   api.onModelPath((p) => (store.modelPath = p))
   api.onKnowledgeBusy((n) => (store.knowledgeBusy = n > 1 ? `正在读 ${n} 个文件……` : t('正在读……（大文件要等一会儿）')))
-  const [account, memories, voice, modelPath] = await Promise.all([
+  const [account, memories, memoryMaintenance, voice, modelPath] = await Promise.all([
     api.accountStatus(),
     api.memoryList(),
+    api.memoryMaintenance(),
     api.voiceGet(),
     api.modelPath()
   ])
-  Object.assign(store, { account, memories, voice, modelPath })
+  Object.assign(store, { account, memories, memoryMaintenance, voice, modelPath })
 }

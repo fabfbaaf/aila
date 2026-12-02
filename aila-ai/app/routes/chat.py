@@ -24,7 +24,9 @@ from ..memory.extract import extract_turn
 from ..discoveries import Discoveries, mock_topics
 from .discoveries import get_discoveries
 from ..memory.episodes import Line, chat_context
-from ..memory.store import EPISODE, MemoryStore
+from ..memory.maintenance import Change, maintenance, past_context
+from ..memory.recall import MemoryVersion, active
+from ..memory.store import EPISODE, MemoryStore, version_json
 from ..persona import bond_note, read_profile, system_prompt
 from ..brain import SERVER_NAME as BRAIN_SERVER, BrainError
 from ..runtime.localagents import LocalAgentError
@@ -45,6 +47,18 @@ class ChatMessage(BaseModel):
     private: bool = False
 
 
+class MemoryVersionIn(BaseModel):
+    content: str = Field(min_length=1, max_length=500)
+    kind: str
+    expiresAt: datetime | None = None
+    updatedAt: datetime
+    replacedAt: datetime
+
+    def to_version(self) -> MemoryVersion:
+        return MemoryVersion(self.content, self.kind, _aware(self.expiresAt), self.updatedAt.astimezone(),
+                             self.replacedAt.astimezone())
+
+
 class MemoryIn(BaseModel):
     """桌面端保存的一条记忆（云端同步过来的）"""
 
@@ -53,9 +67,12 @@ class MemoryIn(BaseModel):
     kind: str = "other"
     expiresAt: datetime | None = None
     updatedAt: datetime | None = None
+    archivedAt: datetime | None = None
+    history: list[MemoryVersionIn] = Field(default_factory=list, max_length=50)
 
     def to_memory(self) -> Memory:
-        return Memory(self.id, self.content, self.kind, _aware(self.expiresAt), _aware(self.updatedAt))
+        return Memory(self.id, self.content, self.kind, _aware(self.expiresAt), _aware(self.updatedAt),
+                      _aware(self.archivedAt), tuple(v.to_version() for v in self.history))
 
 
 class Bond(BaseModel):
@@ -122,6 +139,7 @@ async def memory_context(req: ChatRequest, embedder: Any, store: MemoryStore | N
     except Exception as err:  # 记忆库坏了也照常聊天：退回到不查库的挑法
         log.warning("记忆库读不了：%s", err)
         context = await asyncio.to_thread(chat_context, None, memories, query, embedder, now)
+    context += await asyncio.to_thread(past_context, memories, req.messages[-1].content, embedder)
     # 日期是第一行，认识多久、她自己这边接在它后面
     first, _, rest = context.partition("\n")
     extra = [bond_note(req.bond.days, req.bond.talks)] if req.bond is not None else []
@@ -198,7 +216,7 @@ async def chat(
 
     # 记忆工具要知道现在记着哪些（同一件事改原来那条、按意思找要忘掉的）。在这里设，不在 events() 里：
     # with_heartbeat 每一步都在新的 task 里推进生成器，生成器里设的上下文变量下一步就没了；这里设的会被那些 task 复制过去
-    RECALL.set(Recall([m.to_memory() for m in req.memories], embedder))
+    RECALL.set(Recall(active([m.to_memory() for m in req.memories], datetime.now().astimezone()), embedder))
 
     async def events() -> AsyncIterator[str]:
         try:
@@ -302,8 +320,8 @@ async def memory_extract(
 ) -> dict[str, list[dict[str, Any]]]:
     """返回记忆要做的操作：add（新增）、update（修改，id 是原来那条）、delete（删除）。由桌面端执行并同步"""
     turns = [Turn(m.role, m.content) for m in req.messages]
-    memories = [m.to_memory() for m in req.memories]
     now = datetime.now().astimezone()
+    memories = active([m.to_memory() for m in req.memories], now)
     watch = [
         {"line": i, "content": m.content, "id": m.id, "day": m.createdAt.astimezone().date().isoformat()}
         for i, m in enumerate(req.messages, 1)
@@ -325,6 +343,17 @@ class FactsIn(BaseModel):
     memories: list[MemoryIn] = Field(default_factory=list, max_length=2000)
 
 
+@router.post("/memory/maintain")
+async def maintain_memories(req: FactsIn, model: ChatModel = Depends(get_model)) -> dict[str, list[Change]]:
+    """根据当前记忆提出整理建议。主进程持有正本，并在写入前保存快照。"""
+    try:
+        return {"actions": await maintenance(model, [m.to_memory() for m in req.memories], datetime.now().astimezone())}
+    except Exception as err:
+        log.warning("定期整理记忆失败：%s", type(err).__name__)
+        code, message = classify_error(err)
+        raise HTTPException(status_code=502, detail={"code": code, "message": message}) from err
+
+
 @router.put("/memory/facts")
 async def memory_facts(req: FactsIn, store: MemoryStore = Depends(get_memory_store)) -> dict[str, int]:
     """桌面端的全部记忆（正本在桌面端）对齐到记忆库：记忆变了、AI 服务刚启动时推一次。删掉的在这里也删掉"""
@@ -340,6 +369,8 @@ async def memory_facts_list(store: MemoryStore = Depends(get_memory_store)) -> d
         "id": m.id, "content": m.content, "kind": m.kind,
         "expiresAt": m.expires_at.isoformat() if m.expires_at else None,
         "updatedAt": (m.updated_at or datetime.now().astimezone()).isoformat(),
+        **({"archivedAt": m.archived_at.isoformat()} if m.archived_at else {}),
+        **({"history": [version_json(v) for v in m.history]} if m.history else {}),
     } for m in facts]}
 
 

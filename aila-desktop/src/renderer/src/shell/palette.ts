@@ -83,7 +83,7 @@ export function memoryItems(memories: StoredMemory[], query: string, limit = 6):
   const words = words_(query)
   if (!words.length) return []
   return memories
-    .filter((m) => !m.deleted && words.every((w) => m.content.toLowerCase().includes(w)))
+    .filter((m) => !m.deleted && !m.archivedAt && words.every((w) => m.content.toLowerCase().includes(w)))
     .slice(0, limit)
     .map((m) => ({ id: `memory:${m.id}`, group: '记忆' as const, title: m.content, hint: '她记得的事', act: { kind: 'go' as const, route: { page: 'memory' as const } } }))
 }

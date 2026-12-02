@@ -34,16 +34,27 @@ STRONG = 0.5
 
 
 @dataclass(frozen=True)
+class MemoryVersion:
+    content: str
+    kind: str
+    expires_at: datetime | None
+    updated_at: datetime
+    replaced_at: datetime
+
+
+@dataclass(frozen=True)
 class Memory:
     id: str
     content: str
     kind: str = "other"
     expires_at: datetime | None = None
     updated_at: datetime | None = None
+    archived_at: datetime | None = None
+    history: tuple[MemoryVersion, ...] = ()
 
 
 def active(memories: list[Memory], now: datetime) -> list[Memory]:
-    return [m for m in memories if m.expires_at is None or m.expires_at > now]
+    return [m for m in memories if m.archived_at is None and (m.expires_at is None or m.expires_at > now)]
 
 
 def recall(memories: list[Memory], query: str, embedder: Embedder | None, now: datetime, store: Any = None) -> list[Memory]:

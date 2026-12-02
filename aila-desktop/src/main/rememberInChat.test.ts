@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { MemoryOp, StoredMessage } from '../shared/cloud'
-import { cleanChatMemoryOp, memoryLabel, undoOp } from '../shared/memoryChip'
+import { cleanChatMemoryOp, memoryLabel } from '../shared/memoryChip'
 import { cleanSteps } from '../shared/steps'
 import { MemoryKeeper, type ExtractRequest } from './cloud/keeper'
 import { MemoryStore } from './cloud/memories'
@@ -25,24 +25,24 @@ describe('对话里当场记、忘：检查、显示、撤销', () => {
   it('执行一条、显示的话、撤销以后回到原样', () => {
     const store = new MemoryStore(null)
     const added = store.applyOne({ op: 'add', content: '用户住在北京', kind: 'profile', expiresAt: null })!
-    const id = added.addedId!
+    const id = added.after.id
     expect(memoryLabel({ op: 'add', content: '用户住在北京', kind: 'profile', expiresAt: null }, null)).toBe('记下了：用户住在北京')
 
     const update: MemoryOp = { op: 'update', id, content: '用户搬到了上海', kind: 'profile', expiresAt: null }
     const changed = store.applyOne(update)!
     expect(memoryLabel(update, changed.before)).toBe('改了：用户搬到了上海')
-    store.applyOne(undoOp(update, changed.before, null)!)
+    expect(store.restoreChanges([changed], true)).toBe(1)
     expect(store.list().map((m) => m.content)).toEqual(['用户住在北京'])
 
     const del: MemoryOp = { op: 'delete', id }
     const gone = store.applyOne(del)!
     expect(memoryLabel(del, gone.before)).toBe('忘掉了：用户住在北京')
     expect(store.list()).toEqual([])
-    store.applyOne(undoOp(del, gone.before, null)!) // 撤销删除：加回来一条一样的
-    expect(store.list().map((m) => [m.content, m.kind])).toEqual([['用户住在北京', 'profile']])
+    expect(store.restoreChanges([gone], true)).toBe(1)
+    expect(store.list().map((m) => [m.id, m.content, m.kind])).toEqual([[id, '用户住在北京', 'profile']])
 
     const again = store.applyOne({ op: 'add', content: '用户喜欢猫', kind: 'preference', expiresAt: null })!
-    store.applyOne(undoOp({ op: 'add', content: '用户喜欢猫', kind: 'preference', expiresAt: null }, null, again.addedId)!)
+    expect(store.restoreChanges([again], true)).toBe(1)
     expect(store.list().map((m) => m.content)).toEqual(['用户住在北京'])
     expect(store.applyOne({ op: 'delete', id: 'nope' })).toBeNull() // 没这条：什么也不变
   })

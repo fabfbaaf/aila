@@ -18,6 +18,10 @@ class MemorySyncTest extends IntegrationTest {
 
     private int put(Session s, UUID id, String content, String kind) {
         var body = new HashMap<String, Object>(Map.of("content", content, "kind", kind, "createdAt", Instant.now().toString()));
+        return put(s, id, body);
+    }
+
+    private int put(Session s, UUID id, Map<String, Object> body) {
         return http().put().uri("/api/memories/" + id).header("Authorization", "Bearer " + s.accessToken())
                 .body(body).retrieve().toBodilessEntity().getStatusCode().value();
     }
@@ -44,6 +48,39 @@ class MemorySyncTest extends IntegrationTest {
         assertThat(all.get(0).get("seq").asLong()).isEqualTo(2);
         assertThat(all.get(0).get("data").get("content").asString()).isEqualTo("用户搬到了上海");
         assertThat(all.get(0).get("data").get("kind").asString()).isEqualTo("profile");
+        assertThat(all.get(0).get("data").get("history").isEmpty()).isTrue();
+        assertThat(all.get(0).get("data").get("archivedAt").isNull()).isTrue();
+    }
+
+    @Test
+    void syncsHistoryAndArchiveAndAcceptsWritesFromOlderClients() {
+        var s = register();
+        var id = UUID.randomUUID();
+        String at = "2026-12-01T08:00:00Z";
+        var version = Map.of("content", "用户住在北京", "kind", "profile", "updatedAt", at, "replacedAt", at);
+        var newBody = new HashMap<String, Object>(Map.of("content", "用户搬到了上海", "kind", "profile",
+                "createdAt", at, "archivedAt", at, "history", List.of(version)));
+        assertThat(put(s, id, newBody)).isEqualTo(200);
+        var archived = memories(s, 0).get(0).get("data");
+        assertThat(archived.get("archivedAt").asString()).isEqualTo(at);
+        assertThat(archived.get("history").get(0).get("content").asString()).isEqualTo("用户住在北京");
+        assertThat(archived.get("history").get(0).get("replacedAt").asString()).isEqualTo(at);
+
+        assertThat(put(s, id, "用户在上海工作", "profile")).isEqualTo(200);
+        var oldClientWrite = memories(s, 1).get(0).get("data");
+        assertThat(oldClientWrite.get("archivedAt")).isEqualTo(archived.get("archivedAt"));
+        assertThat(oldClientWrite.get("history")).isEqualTo(archived.get("history"));
+
+        newBody.put("archivedAt", null);
+        assertThat(put(s, id, newBody)).isEqualTo(200);
+        var restored = memories(s, 2).get(0).get("data");
+        assertThat(restored.get("archivedAt").isNull()).isTrue();
+        assertThat(restored.get("history")).isEqualTo(archived.get("history"));
+
+        assertThat(delete(s, id)).isEqualTo(200);
+        var deleted = memories(s, 3).get(0).get("data");
+        assertThat(deleted.get("archivedAt").isNull()).isTrue();
+        assertThat(deleted.get("history").isEmpty()).isTrue();
     }
 
     @Test

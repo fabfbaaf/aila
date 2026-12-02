@@ -17,8 +17,11 @@ describe('MemoryStore', () => {
 
     store.apply([{ op: 'update', id: b.id, content: '用户搬到了上海', kind: 'profile', expiresAt: null }, { op: 'delete', id: a.id }])
     expect(store.list().map((m) => m.content)).toEqual(['用户搬到了上海'])
-    // 从没传上去过的直接删掉，不留墓碑
-    expect(store.dirty().map((m) => m.id)).toEqual([b.id])
+    expect(store.list(true)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: b.id, history: [expect.objectContaining({ content: b.content, updatedAt: b.updatedAt })] }),
+      expect.objectContaining({ id: a.id, archivedAt: expect.any(String), content: a.content })
+    ]))
+    expect(store.dirty()).toHaveLength(2)
   })
 
   it('传上去之后再删：留墓碑等同步，同步完才真正删掉', () => {
@@ -40,6 +43,19 @@ describe('MemoryStore', () => {
     expect(store.applyRemote({ id: 'm1', content: '', kind: 'event', createdAt: '', updatedAt: '', seq: 5, deleted: true })).toBe(true)
     expect(store.list()).toHaveLength(0)
     expect(store.dirty()).toHaveLength(0)
+  })
+
+  it('上传旧版本期间删除，把墓碑继续同步并清空历史', () => {
+    const store = new MemoryStore(null)
+    store.apply([add('早先的内容')])
+    const id = store.list()[0].id
+    store.apply([{ op: 'update', id, content: '更新的内容', kind: 'other', expiresAt: null }])
+    const upload = store.dirty()[0]
+    store.delete(id)
+    store.markSynced(id, 1, upload)
+    expect(store.list(true)).toEqual([])
+    expect(store.dirty()).toEqual([expect.objectContaining({ seq: 1, deleted: true, content: '', history: undefined })])
+    expect(store.applyRemote({ ...upload, seq: 1 })).toBe(false)
   })
 
   it('本地没传上去的修改不被云端旧版本覆盖；没有本地修改时取序号大的', () => {
