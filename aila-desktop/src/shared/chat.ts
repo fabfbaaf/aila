@@ -13,6 +13,10 @@ export type Gesture = BuiltinGesture | (string & {})
 export interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
+  /** 对话记录里的编号：主进程用它查这句是不是「这段不记」时说的（发给 AI 服务前去掉） */
+  id?: string
+  /** 「这段不记」时说的：AI 服务不写进对话摘要，最新一句是的话这次不给记忆工具 */
+  private?: boolean
 }
 
 /** offline：连不上本地 AI 服务；其余由 AI 服务归类 */
@@ -99,6 +103,8 @@ export type ChatEvent =
   | { type: 'open_page'; route: unknown }
   /** 她记下了一个提醒（对话里的「提醒」技能包）：主进程存起来，到点叫你。at 是带时区的 ISO 时间 */
   | { type: 'reminder'; at: string; text: string }
+  /** 她当场记下、改了、忘掉一件事（对话里的「记忆」技能包）：主进程执行，补上 label（显示的话）和 undo（撤销编号）再转给窗口 */
+  | { type: 'memory'; op: unknown; before: string | null; label?: string; undo?: string }
   | { type: 'done' }
   | { type: 'error'; code: ChatErrorCode; message: string }
 

@@ -159,7 +159,9 @@ async def _run_agent(model: ChatModel, messages: list[Message], toolbox: Toolbox
             if desktop and desktop.stopped:
                 yield {"type": "text", "text": STOPPED, "spoken": False}
                 return
-            yield step_event(call.name, toolbox.status(call), call.arguments, result)
+            # 记忆工具自己推「记下了：……」（桌面端显示成能撤销的一条），不再重复一条「记一件事」
+            if not any(e.get("type") == "memory" for e in side):
+                yield step_event(call.name, toolbox.status(call), call.arguments, result)
             for event in side:  # 工具想告诉桌面端的事（比如打开工作窗口）
                 yield event  # type: ignore[misc]
 

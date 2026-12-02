@@ -42,6 +42,25 @@ const scroller = ref<HTMLElement | null>(null)
 const input = ref<HTMLTextAreaElement | null>(null)
 const offs: (() => void)[] = []
 
+/** 「这段对话不记」开着没有（主进程管：重启或 30 分钟不说话就自己关） */
+const offRecord = ref(false)
+async function toggleOffRecord(): Promise<void> {
+  if (bridge) offRecord.value = await bridge.chatOffRecord(!offRecord.value)
+}
+/** 她当场记下、忘掉的几条：显示在回答下面，能撤销；别的步骤收在「她做了几步」里 */
+const memorySteps = (list: ChatStep[] | undefined): ChatStep[] => (list ?? []).filter((s) => s.memory)
+const toolCount = (list: ChatStep[] | undefined): number => (list ?? []).filter((s) => !s.memory).length
+/** 「记下了：……」的前半句换成界面语言 */
+function chipText(label: string): string {
+  const [head, ...rest] = label.split('：')
+  return rest.length ? t('{what}：{text}', { what: t(head), text: rest.join('：') }) : label
+}
+const undoNote = ref('')
+async function undoMemory(token: string): Promise<void> {
+  undoNote.value = ''
+  if (!(await bridge?.memoryUndo(token))) undoNote.value = t('这条撤销不了了（重启过）：去「记忆」页改。')
+}
+
 /** 还没聊过时给的几句开头：点了只是填进输入框，改完自己发（发出去才花钱） */
 const starters = computed(() => [t('你能帮我做些什么？'), t('帮我看看这个报错是怎么回事'), t('下午三点提醒我开会')])
 
@@ -424,6 +443,8 @@ onMounted(async () => {
     bridge.onHistoryChanged(() => void load()),
     bridge.onChatLive((r) => (live.value = r))
   )
+  offs.push(bridge.onChatOffRecord((on) => (offRecord.value = on)))
+  offRecord.value = await bridge.chatOffRecord()
   const r = await bridge.chatLiveState()
   if (r && (r.phase === 'waiting' || r.phase === 'streaming' || r.ask)) live.value = r
   await load()
@@ -431,6 +452,7 @@ onMounted(async () => {
 })
 onActivated(async () => {
   void loadModels()
+  if (bridge) offRecord.value = await bridge.chatOffRecord() // 可能已经因为太久没说话自己关了
   await load()
   void toBottom()
   input.value?.focus()
@@ -444,12 +466,26 @@ onBeforeUnmount(() => {
 <template>
   <div class="history" @dragover.prevent="dragging = !!$event.dataTransfer?.types.includes('Files')" @dragleave.self="dragging = false" @drop.prevent="onDrop">
     <div v-if="dragging" class="drop-cover">{{ t('松手，把文件交给她看') }}</div>
+    <!-- 标题和它下面的提示条算一行（页面是「标题、对话、输入框」几行的网格） -->
+    <div class="top">
     <header class="bar">
       <b>{{ t('对话') }}</b>
       <input v-model="query" type="search" :placeholder="t('搜聊过的话……')" spellcheck="false" :aria-label="t('搜对话记录')" />
       <span class="count">{{ query ? t('找到 {n} 条', { n: groups.reduce((n, g) => n + g.items.length, 0) }) : t('{n} 条', { n: total }) }}</span>
+      <button
+        class="ghost off-record"
+        :class="{ on: offRecord }"
+        :aria-pressed="offRecord"
+        :title="t('开着的时候说的话她不会记进记忆（重启或 30 分钟不说话自动关）')"
+        @click="toggleOffRecord"
+      >
+        {{ offRecord ? t('这段不记：开着') : t('这段不记') }}
+      </button>
       <button class="ghost" :title="t('在桌面上打开对话框（Alt+Shift+A）')" @click="bridge?.openChat()">{{ t('在桌面上说') }}</button>
     </header>
+    <div v-if="offRecord" class="off-note">{{ t('这段对话不记：说的话照常留在对话记录里，但她不会记进记忆，也不写进对话摘要。') }}</div>
+    <div v-if="undoNote" class="off-note">{{ undoNote }}</div>
+    </div>
 
     <div ref="scroller" class="scroll" @click="onScrollClick">
       <div v-if="!bridge" class="empty">{{ t('对话只在桌面版里能用（npm run dev）。') }}</div>
@@ -474,13 +510,22 @@ onBeforeUnmount(() => {
           <div v-if="m.role === 'assistant'" class="text md" v-html="renderMarkdown(cleanText(m.content), t('复制'))" />
           <span v-else class="text plain">{{ m.content }}</span>
           <span class="time">{{ timeOf(m.createdAt) }}</span>
-          <details v-if="m.role === 'assistant' && steps[m.id]?.length" class="steps">
-            <summary>{{ t('她做了 {n} 步', { n: steps[m.id].length }) }}</summary>
+          <ul v-if="m.role === 'assistant' && memorySteps(steps[m.id]).length" class="mem-chips">
+            <li v-for="s in memorySteps(steps[m.id])" :key="s.memory!.undo" :class="{ undone: s.memory!.undone }">
+              <span class="mem-text">{{ chipText(s.label) }}</span>
+              <span v-if="s.memory!.undone" class="mem-state">{{ t('撤销了') }}</span>
+              <button v-else type="button" class="mem-undo" @click="undoMemory(s.memory!.undo)">{{ t('撤销') }}</button>
+            </li>
+          </ul>
+          <details v-if="m.role === 'assistant' && toolCount(steps[m.id])" class="steps">
+            <summary>{{ t('她做了 {n} 步', { n: toolCount(steps[m.id]) }) }}</summary>
             <ol>
-              <li v-for="(s, si) in steps[m.id]" :key="si">
-                {{ s.label }}
-                <a v-for="(l, li) in s.links" :key="li" href="#" :title="l" @click.prevent="bridge?.chatOpenLink(m.id, si, li)">{{ shortLink(l) }}</a>
-              </li>
+              <template v-for="(s, si) in steps[m.id]" :key="si">
+                <li v-if="!s.memory">
+                  {{ s.label }}
+                  <a v-for="(l, li) in s.links" :key="li" href="#" :title="l" @click.prevent="bridge?.chatOpenLink(m.id, si, li)">{{ shortLink(l) }}</a>
+                </li>
+              </template>
             </ol>
           </details>
           <div class="acts">
@@ -497,7 +542,7 @@ onBeforeUnmount(() => {
           <!-- eslint-disable-next-line vue/no-v-html -- 同上 -->
           <div v-if="live.text" class="md" v-html="renderMarkdown(cleanText(live.text), t('复制'))" />
           <ol v-if="live.steps?.length" class="live-steps">
-            <li v-for="(s, si) in live.steps" :key="si">✓ {{ s.label }}</li>
+            <li v-for="(s, si) in live.steps" :key="si">✓ {{ s.memory ? chipText(s.label) : s.label }}</li>
           </ol>
           <div v-if="live.status" class="status">{{ live.status }}</div>
           <div v-else-if="live.phase === 'waiting'" class="status">{{ t('在想……') }}</div>
@@ -707,6 +752,78 @@ onBeforeUnmount(() => {
   color: var(--ui-faint);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
+}
+
+/* 她当场记下、忘掉的：一条一条露在回答下面，能撤销 */
+.mem-chips {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mem-chips li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 100%;
+  padding: 2px 10px;
+  border: 1px solid var(--ui-accent-line, var(--ui-line));
+  border-radius: 999px;
+  background: var(--ui-accent-soft, var(--ui-sunken));
+  color: var(--ui-text-2, var(--ui-text));
+  font-size: 12.5px;
+}
+
+.mem-chips li.undone {
+  border-color: var(--ui-line);
+  background: none;
+  color: var(--ui-faint);
+}
+
+.mem-chips li.undone .mem-text {
+  text-decoration: line-through;
+}
+
+.mem-text {
+  overflow-wrap: anywhere;
+}
+
+.mem-undo {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ui-accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.mem-undo:hover {
+  text-decoration: underline;
+}
+
+.mem-state {
+  flex: none;
+  font-size: 11.5px;
+}
+
+/* 「这段不记」开着：按钮和提示条换成提醒的颜色 */
+.off-record.on {
+  border-color: var(--ui-warn-line, var(--ui-line));
+  background: var(--ui-warn-soft, var(--ui-sunken));
+  color: var(--ui-warn, var(--ui-text));
+}
+
+.off-note {
+  padding: 6px 18px;
+  border-bottom: 1px solid var(--ui-line);
+  background: var(--ui-warn-soft, var(--ui-sunken));
+  color: var(--ui-text-2, var(--ui-text));
+  font-size: 12.5px;
 }
 
 /* 她做了哪几步：收着，点开看 */

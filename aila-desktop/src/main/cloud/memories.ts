@@ -64,6 +64,21 @@ export class MemoryStore {
     return changed
   }
 
+  /** 执行一条（她在对话里当场记、忘的）：返回改之前的那条和新加的编号（撤销用）；没变化返回 null */
+  applyOne(op: MemoryOp, now = new Date()): { before: StoredMemory | null; addedId: string | null } | null {
+    if (op.op === 'add') {
+      const at = now.toISOString()
+      const id = randomUUID()
+      this.items.set(id, { id, content: op.content, kind: op.kind, expiresAt: op.expiresAt, createdAt: at, updatedAt: at, dirty: true })
+      this.scheduleSave()
+      return { before: null, addedId: id }
+    }
+    const m = this.items.get(op.id)
+    if (!m || m.deleted) return null
+    const before = { ...m }
+    return this.apply([op], now) ? { before, addedId: null } : null
+  }
+
   /** 用户在界面上删掉一条 */
   delete(id: string): boolean {
     const m = this.items.get(id)

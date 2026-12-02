@@ -5,7 +5,8 @@ from datetime import datetime, timedelta
 
 from app.llm import MockModel
 from app.persona import SYSTEM_PROMPT
-from scripts.eval_persona import SCENES, Scene, background, check, old_prompt, run, summary
+from scripts.eval_persona import (MULTI, SCENES, MultiScene, Scene, background, check, check_conversation, demo_sentences,
+                                  herself_markers, old_prompt, run, run_multi, summary)
 
 NOW = datetime(2026, 12, 1, 15, 0).astimezone()
 
@@ -38,3 +39,41 @@ def test_mock_run_and_baseline_prompt() -> None:
     assert len({s.id for s in SCENES}) == len(SCENES) >= 12
     old = old_prompt("HEAD")  # 只解析常量，不执行那份代码
     assert old.startswith("你是「艾拉」")
+
+
+def test_multi_turn_checks_catch_what_single_turns_miss() -> None:
+    demos = demo_sentences(SYSTEM_PROMPT)
+    assert any("改完就去睡" in d for d in demos) and all("[" not in d for d in demos)
+    scene = MultiScene("x", ("a", "b", "c"), any_of=("睡",), none_of=("我喝了",))
+    good = [("还在加班", "[nod]嗯，我陪着。"), ("再改一个", "……好，改完就去睡。"), ("好了", "[happy]睡吧。")]
+    assert check_conversation(scene, good, ("光标",), demos) == []
+    copied = demos[0]
+    bad = [("还在加班", f"在看光标。{copied}。"), ("再改一个", f"光标在闪。{copied}。"), ("好了", "我喝了口茶。")]
+    problems = "；".join(check_conversation(scene, bad, ("光标",), demos))
+    assert "没人问也提了" in problems and "示范原句" in problems and "第 3 句：不该有「我喝了」" in problems
+    assert "整段都缺关键的意思" in problems
+    asked = [("你在干嘛", "在看光标。"), ("然后呢", "光标还在闪。"), ("好", "嗯。")]
+    assert "没人问" not in "；".join(check_conversation(MultiScene("y", ("a",)), asked, ("光标",), demos))  # 问到的不算
+    assert herself_markers(NOW)  # 每天挑的那件小事都有标志词
+
+
+class Echo:
+    """记下每次收到几条消息，回一句固定的话"""
+
+    name = "echo"
+
+    def __init__(self) -> None:
+        self.sizes: list[int] = []
+
+    async def stream(self, messages: list, tools: list | None = None):  # noqa: ANN201
+        self.sizes.append(len(messages))
+        yield "[nod]嗯。"
+
+
+def test_multi_run_feeds_her_replies_back_into_the_history() -> None:
+    model = Echo()
+    results = asyncio.run(run_multi(model, SYSTEM_PROMPT, True, {"tea_body"}, NOW))
+    turns = next(s for s in MULTI if s.id == "tea_body").turns
+    assert [r.id for r in results] == ["tea_body"] and len(results[0].turns) == len(turns)
+    assert model.sizes == [2 + 2 * i for i in range(len(turns))]  # 系统提示词 + 历史一问一答 + 这一句
+    assert "整段都缺关键的意思" in "；".join(results[0].problems)  # 「嗯。」没说自己喝不了
