@@ -1,7 +1,7 @@
 import type { ChatStep } from '../shared/steps'
 import type { DocumentSource, ProjectAnswer, ProjectDocuments, ProjectEvidenceQuery } from '../shared/evidence'
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
-import { AI_SERVICE_URL, type Bond, type ChatEvent, type ChatMessage, type LiveReply } from '../shared/chat'
+import { AI_SERVICE_URL, type Bond, type ChatEvent, type ChatMessage, type ChatPicture, type LiveReply, type PasteImageResult } from '../shared/chat'
 import type { MoveTarget } from '../shared/move'
 import type { StagePhase } from '../shared/entrance'
 import type { IntroChecklistStatus, IntroCue, IntroScene } from '../shared/intro'
@@ -30,6 +30,7 @@ import type {
   AiResult,
   AiSettings,
   AiSettingsUpdate,
+  AiTestResult,
   CharacterEvent,
   CodeProject,
   FixStats,
@@ -131,7 +132,7 @@ const api = {
   /** 主窗口对话框：拖进来的文件先检查、再读；粘贴的截图在本机认字 */
   chatAttachInspect: (paths: string[]): Promise<DropInfo[]> => ipcRenderer.invoke('chat:attach-inspect', paths),
   chatAttachRead: (path: string): Promise<string | null> => ipcRenderer.invoke('chat:attach-read', path),
-  chatOcr: (image: string): Promise<AiResult<{ text: string }>> => ipcRenderer.invoke('chat:ocr', image),
+  chatOcr: (image: string): Promise<AiResult<PasteImageResult>> => ipcRenderer.invoke('chat:ocr', image),
   /** 从对话记录里删一句（角色窗口用：重说一遍、改了再发） */
   historyRemove: (id: string): void => ipcRenderer.send('history:remove', id),
   /** 认识多久了：桌面上的台词按熟不熟换着说 */
@@ -203,7 +204,7 @@ const api = {
   languageGet: (): Promise<{ pref: LangPref; lang: Lang }> => ipcRenderer.invoke('lang:get'),
   languageSet: (pref: LangPref): Promise<{ pref: LangPref; lang: Lang } | null> => ipcRenderer.invoke('lang:set', pref),
   onLanguage: (cb: (lang: Lang) => void): Unsubscribe => listen('lang:changed', cb),
-  sayToAila: (text: string): void => ipcRenderer.send('chat:say', text),
+  sayToAila: (text: string, pictures?: ChatPicture[]): void => ipcRenderer.send('chat:say', text, pictures),
   // 主窗口的对话页：看她正在说的回复，回答她的确认，让她停下
   onChatLive: (cb: (r: LiveReply) => void): Unsubscribe => listen('chat:live', cb),
   chatLiveState: (): Promise<LiveReply | null> => ipcRenderer.invoke('chat:live-state'),
@@ -211,14 +212,14 @@ const api = {
   chatStop: (): void => ipcRenderer.send('chat:stop'),
   /** 主窗口对话页：让她把上一次的回答重说一遍 / 改一下你上一句再发 */
   chatRedo: (): void => ipcRenderer.send('chat:redo'),
-  chatEdit: (text: string): void => ipcRenderer.send('chat:edit', text),
+  chatEdit: (text: string, pictures?: ChatPicture[]): void => ipcRenderer.send('chat:edit', text, pictures),
   onChatRedo: (cb: () => void): Unsubscribe => listen('chat:redo', cb),
-  onChatEdit: (cb: (text: string) => void): Unsubscribe => listen('chat:edit', cb),
+  onChatEdit: (cb: (text: string, pictures: ChatPicture[]) => void): Unsubscribe => listen('chat:edit', cb),
   // 角色窗口：把回复的进度推出去；收主窗口那边的回答、停下
   chatLive: (r: LiveReply): void => ipcRenderer.send('chat:live', r),
   onChatAnswer: (cb: (id: string, approved: boolean) => void): Unsubscribe => listen('chat:answer', cb),
   onChatStop: (cb: () => void): Unsubscribe => listen('chat:stop', cb),
-  onChatSay: (cb: (text: string) => void): Unsubscribe => listen('chat:say', cb),
+  onChatSay: (cb: (text: string, pictures: ChatPicture[]) => void): Unsubscribe => listen('chat:say', cb),
   /** 角色窗口：报告现在有没有等用户点头的代码修改 */
   reportPendingFix: (fix: PendingFix | null): void => ipcRenderer.send('fix:pending', fix),
   /** 星图窗口：等用户点头的代码修改（打开时取一次，之后听变化） */
@@ -438,7 +439,7 @@ const api = {
   openSettings: (section?: SettingsSection): void => ipcRenderer.send('settings:open', section),
   aiSettings: (): Promise<AiResult<AiSettings>> => ipcRenderer.invoke('ai:settings'),
   aiSettingsPut: (update: AiSettingsUpdate): Promise<AiResult<AiSettings>> => ipcRenderer.invoke('ai:settings:put', update),
-  aiSettingsTest: (): Promise<AiResult<{ ok: boolean; message: string }>> => ipcRenderer.invoke('ai:settings:test'),
+  aiSettingsTest: (): Promise<AiResult<AiTestResult>> => ipcRenderer.invoke('ai:settings:test'),
   /** 对话的大脑（本机 Agent）有哪些模型 */
   aiBrainModels: (): Promise<AiResult<EngineOption[]>> => ipcRenderer.invoke('ai:brain-models'),
   /** 技能包列表（带上用户的开关）；AI 服务没开时是 null */

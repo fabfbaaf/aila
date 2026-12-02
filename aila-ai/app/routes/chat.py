@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .. import deps
 from ..agent import run_agent
@@ -36,6 +36,7 @@ from ..sse import with_heartbeat
 from ..tags import Event
 from ..tools import SkillRegistry
 from ..tools.memory import RECALL, Recall
+from ..vision import ChatContent, ImagePart, apply_image_budget, as_text, chat_can_see, join_content, load_chat_image, prepare_image
 
 log = logging.getLogger("aila")
 router = APIRouter()
@@ -43,7 +44,7 @@ router = APIRouter()
 
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=8000)
+    content: ChatContent
     # 「这段对话不记」时说的（桌面端标）：不写进对话摘要；最新一句是的话，这次不给记忆工具
     private: bool = False
 
@@ -92,6 +93,14 @@ class ChatRequest(BaseModel):
     # 认识多久了（桌面端算）：她按这个决定拘谨还是放松（persona.bond_note）
     bond: Bond | None = None
 
+    @model_validator(mode="after")
+    def limit_images(self) -> "ChatRequest":
+        size = sum(len(p.image_url.url) for m in self.messages if isinstance(m.content, list)
+                   for p in m.content if isinstance(p, ImagePart))
+        if size > 24_000_000:
+            raise ValueError("这段对话带的图片太大了。")
+        return self
+
 
 def _aware(t: datetime | None) -> datetime | None:
     return t.astimezone() if t is not None else None
@@ -105,7 +114,7 @@ def window_start(n: int, max_history: int) -> int:
     return -(-(n - max_history) // chunk) * chunk
 
 
-def build_messages(history: list[ChatMessage], max_history: int, context: str = "", system: str = "") -> list[Message]:
+def build_messages(history: list[ChatMessage], max_history: int, context: str = "", system: str = "", *, vision: bool = False) -> list[Message]:
     """固定的系统提示词 + 最近的对话；日期和记忆放在最后一句话前面的 <背景> 里。
 
     按 DeepSeek 的前缀缓存来排（和编程 Agent 一样）：
@@ -119,13 +128,14 @@ def build_messages(history: list[ChatMessage], max_history: int, context: str = 
         recent = recent[1:]  # 截断后要从用户消息开始
 
     merged: list[Message] = []
-    for m in recent:
+    contents = apply_image_budget([m.content if m.role == "user" else as_text(m.content) for m in recent], vision)
+    for m, content in zip(recent, contents):
         if merged and merged[-1]["role"] == m.role:
-            merged[-1]["content"] += "\n" + m.content
+            merged[-1]["content"] = join_content(merged[-1]["content"], content)
         else:
-            merged.append({"role": m.role, "content": m.content})
+            merged.append({"role": m.role, "content": content})
     if context and merged and merged[-1]["role"] == "user":
-        merged[-1] = {"role": "user", "content": f"<背景>\n{context}\n</背景>\n\n{merged[-1]['content']}"}
+        merged[-1]["content"] = join_content(f"<背景>\n{context}\n</背景>\n", merged[-1]["content"])
     return [{"role": "system", "content": system or system_prompt()}, *merged]
 
 
@@ -133,7 +143,7 @@ async def memory_context(req: ChatRequest, embedder: Any, store: MemoryStore | N
     """今天的日期 + 认识多久 + 她自己的心情和近况（app/herself.py）+ 和最近几句话相关的记忆
     + 更早对话的摘要和相关的经历（记忆库里的）"""
     now = datetime.now().astimezone()
-    query = "\n".join(m.content for m in req.messages if m.role == "user")[-300:]
+    query = "\n".join(as_text(m.content) for m in req.messages if m.role == "user")[-300:]
     memories = [m.to_memory() for m in req.memories]
     try:
         context = await asyncio.to_thread(chat_context, store, memories, query, embedder, now)
@@ -202,14 +212,17 @@ async def chat(
         context += "\n内置浏览器已打开。继续在网页上操作时先用 browser_read 读取当前标签页。"
     # 扩展包带的动作：系统提示词里列出来（装卸扩展时才变，平时前缀不变），标签解析也认
     motions = deps.get_extensions().motions()
-    messages = build_messages(req.messages, s.max_history, context,
-                              system_prompt(s.persona_style, s.persona_call, s.persona_catchphrase, s.language, read_profile(s.data_dir))
-                              + motions_prompt(motions))
+    # 本机 Agent 仍走 OCR，避免把 data URL 塞进它的文字会话和回顾。
+    messages = await asyncio.to_thread(
+        build_messages, req.messages, s.max_history, context,
+        system_prompt(s.persona_style, s.persona_call, s.persona_catchphrase, s.language, read_profile(s.data_dir))
+        + motions_prompt(motions), vision=chat_can_see(s),
+    )
     # 滑出对话窗口的那段：后台写成摘要存进记忆库（以后每次带上最新的一份）
     start = window_start(len(req.messages), s.max_history)
     if start:
         try:
-            deps.digester.schedule(model, store, [Line(m.role, m.content) for m in req.messages[:start] if not m.private])
+            deps.digester.schedule(model, store, [Line(m.role, as_text(m.content)) for m in req.messages[:start] if not m.private])
         except Exception as err:
             log.warning("安排对话摘要失败：%s", err)
     # 对话的大脑：设置里选了本机的 Codex / Claude Code 就交给它想（app/brain.py），流程、工具、确认都不变
@@ -258,38 +271,39 @@ def _ocr() -> Any:
     return Ocr()
 
 
-def ocr_text(image_b64: str) -> str:
-    """截图里的字：在本机认出来（RapidOCR，和看屏幕用的同一个），常见的密钥写法打码；图本身不发给大模型"""
-    import base64
-    import io
-
+def ocr_text(image: Any) -> str:
+    """本机认图里的字，常见的密钥写法打码。"""
     import numpy as np
-    from PIL import Image
-
     from ..screen.detect import redact
 
-    data = image_b64.split(",", 1)[1] if image_b64.startswith("data:") else image_b64
-    try:
-        img = Image.open(io.BytesIO(base64.b64decode(data, validate=True))).convert("RGB")
-    except Exception as err:
-        raise ValueError("这不是一张能打开的图片。") from err
+    img = image.convert("RGB")
     if max(img.size) > OCR_MAX_SIDE:
         scale = OCR_MAX_SIDE / max(img.size)
-        img = img.resize((round(img.width * scale), round(img.height * scale)))
+        img = img.resize((max(1, round(img.width * scale)), max(1, round(img.height * scale))))
     lines = _ocr().lines(np.asarray(img)[:, :, ::-1].copy())  # RapidOCR 要 BGR
     return redact("\n".join(lines))[:OCR_MAX_CHARS]
 
 
+def prepare_paste(data: str, vision: bool) -> dict[str, str]:
+    image = load_chat_image(data)
+    try:
+        text = ocr_text(image)
+    except ImportError:
+        if not vision:
+            raise
+        text = ""  # 能看图时，没有本机 OCR 也能把图发出去。
+    return {"text": text, "image": prepare_image(image)} if vision else {"text": text}
+
+
 @router.post("/chat/ocr")
 async def chat_ocr(req: OcrIn) -> dict[str, str]:
-    """粘贴进对话框的截图：本机认出里面的字，交给桌面端填进输入框（你看过再发）"""
+    """粘贴截图在本机预处理，等用户发出消息才会调用模型。"""
     try:
-        text = await asyncio.to_thread(ocr_text, req.image)
+        return await asyncio.to_thread(prepare_paste, req.image, chat_can_see(deps.settings))
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err)) from err
     except ImportError as err:
         raise HTTPException(status_code=503, detail="这台电脑上认不了图里的字：缺少本地文字识别组件。") from err
-    return {"text": text}
 
 
 @router.post("/chat/confirm")
@@ -301,6 +315,7 @@ async def chat_confirm(ans: ConfirmAnswer, confirms: Confirmations = Depends(get
 
 
 class ExtractMessage(ChatMessage):
+    content: str = Field(min_length=1, max_length=8000)
     id: str | None = Field(default=None, max_length=128)
     createdAt: datetime | None = None
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { lang, t } from '../../i18n'
 import { onActivated, ref, watch } from 'vue'
-import { CHAT_BRAINS, type AiSettings, type AiSettingsUpdate, type ChatBrain } from '../../../../shared/settings'
+import { CHAT_BRAINS, type AiSettings, type AiSettingsUpdate, type ChatBrain, type VisionMode } from '../../../../shared/settings'
 import type { EngineOption, LocalAgentInfo } from '../../../../shared/agent'
 import { bridge } from '../../platform/bridge'
 import AgendaCard from './AgendaCard.vue'
@@ -13,6 +13,7 @@ const offline = ref('')
 // 表单：密钥框留空表示不改
 const baseUrl = ref('')
 const model = ref('')
+const vision = ref<VisionMode>('auto')
 const coderModel = ref('')
 const coderFastModel = ref('')
 const coderPlanModel = ref('')
@@ -81,6 +82,7 @@ function fill(s: AiSettings): void {
   settings.value = s
   baseUrl.value = s.llm.baseUrl
   model.value = s.llm.model
+  vision.value = s.llm.vision ?? 'auto'
   coderModel.value = s.llm.coderModel ?? ''
   coderFastModel.value = s.llm.coderFastModel ?? ''
   coderPlanModel.value = s.llm.coderPlanModel ?? ''
@@ -109,6 +111,7 @@ async function saveLlm(): Promise<void> {
   const update: AiSettingsUpdate = {
     llmBaseUrl: baseUrl.value.trim(),
     llmModel: model.value.trim(),
+    llmVision: vision.value,
     coderModel: coderModel.value.trim(),
     coderFastModel: coderFastModel.value.trim(),
     coderPlanModel: coderPlanModel.value.trim(),
@@ -128,7 +131,12 @@ async function test(): Promise<void> {
   llmMsg.value = { ok: true, text: t('正在测试……') }
   const res = await api.aiSettingsTest()
   busy.value = false
-  llmMsg.value = res.ok && res.data ? { ok: res.data.ok, text: res.data.message } : { ok: false, text: res.error ?? t('测试失败') }
+  if (!res.ok || !res.data) {
+    llmMsg.value = { ok: false, text: res.error ?? t('测试失败') }
+    return
+  }
+  const result = res.data.vision === undefined ? '' : res.data.vision ? t('能看图') : t('识图测试未通过')
+  llmMsg.value = { ok: res.data.ok, text: [res.data.message, result].filter(Boolean).join(' · ') }
 }
 
 async function saveSearch(): Promise<void> {
@@ -166,6 +174,17 @@ onActivated(load) // 第一次显示和每次切回来都会触发（KeepAlive�
           <datalist id="aila-models">
             <option v-for="m in MODELS" :key="m" :value="m" />
           </datalist>
+        </div>
+      </div>
+      <div class="row">
+        <label class="label" for="aila-model-vision">{{ t('这个模型能看图') }}</label>
+        <div>
+          <select id="aila-model-vision" v-model="vision">
+            <option value="auto">{{ t('自动（按模型名识别）') }}</option>
+            <option value="on">{{ t('能看图') }}</option>
+            <option value="off">{{ t('不能看图') }}</option>
+          </select>
+          <span class="hint">{{ t('能看图时，发送截图会把图交给上面填的模型。本机 Agent 仍只收识别的文字。') }}</span>
         </div>
       </div>
       <div class="row">
@@ -214,7 +233,7 @@ onActivated(load) // 第一次显示和每次切回来都会触发（KeepAlive�
       <div class="actions">
         <button class="btn primary" :disabled="busy" @click="saveLlm">{{ t('保存并测试') }}</button>
         <button class="btn" :disabled="busy" @click="test">{{ t('测试连接') }}</button>
-        <span v-if="llmMsg" class="msg" :class="llmMsg.ok ? 'ok' : 'error'">{{ llmMsg.text }}</span>
+        <span v-if="llmMsg" class="msg" role="status" :class="llmMsg.ok ? 'ok' : 'error'">{{ llmMsg.text }}</span>
       </div>
     </div>
 

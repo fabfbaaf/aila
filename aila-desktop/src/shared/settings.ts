@@ -174,10 +174,13 @@ export const PERSONA_STYLES: { id: PersonaStyle; name: string; hint: string }[] 
 ]
 
 /** AI 服务的设置（GET /settings）。密钥只告诉设没设 */
+export type VisionMode = 'auto' | 'on' | 'off'
+export interface AiTestResult { ok: boolean; message: string; vision?: boolean }
+
 export interface AiSettings {
   /** coderModel：编程 Agent 用的模型，空 = 和对话一样；coderFastModel：派出去查资料的子 Agent 用的，空 = 和 coderModel 一样 */
   /** coderPlanModel / coderReviewModel：出方案、审查那一轮用的，空 = 和 coderModel 一样 */
-  llm: { baseUrl: string; model: string; apiKeySet: boolean; coderModel?: string; coderFastModel?: string; coderPlanModel?: string; coderReviewModel?: string }
+  llm: { baseUrl: string; model: string; apiKeySet: boolean; vision?: VisionMode; coderModel?: string; coderFastModel?: string; coderPlanModel?: string; coderReviewModel?: string }
   search: { provider: 'bocha' | 'tavily' | 'none'; apiKeySet: boolean }
   computer: { inventory: boolean }
   /** 日历和邮件（只读）：订阅链接、授权码不回显，只说填了没有（旧服务没有） */
@@ -223,6 +226,7 @@ export interface AiSettingsUpdate {
   personaProfile?: string
   llmBaseUrl?: string
   llmModel?: string
+  llmVision?: VisionMode
   llmApiKey?: string
   coderModel?: string
   coderFastModel?: string

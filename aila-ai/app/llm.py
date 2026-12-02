@@ -170,6 +170,26 @@ class OpenAICompatibleModel:
             model=self.name, messages=[{"role": "user", "content": "你好"}], max_tokens=1
         )
 
+    async def ping_vision(self) -> bool:
+        """用随机纯色小图验证模型确实读到了像素。"""
+        from PIL import Image
+
+        from .vision import image_data_url
+
+        color = secrets.choice(("red", "blue", "green", "yellow"))
+        image = image_data_url(Image.new("RGB", (8, 8), color), "PNG")
+        response = await self._client.chat.completions.create(
+            model=self.name,
+            messages=[{"role": "user", "content": [
+                {"type": "text", "text": "What is the color of the image? Answer with one English word."},
+                {"type": "image_url", "image_url": {"url": image}},
+            ]}],
+            max_tokens=64,
+            timeout=12.0,
+        )
+        text = (response.choices[0].message.content or "").strip().strip(".!\"'`*").lower()
+        return text == color
+
     async def complete(self, messages: list[Message], max_tokens: int = 600) -> str:
         """一次性拿到完整回答（整理记忆这类后台任务用）：温度低一点，要求输出 JSON。
         max_tokens：回答长的（讲解整个项目的结构）要多给一些，不然 JSON 写到一半被截断"""

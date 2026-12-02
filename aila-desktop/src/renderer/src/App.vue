@@ -1042,10 +1042,10 @@ onMounted(async () => {
       bridge.onChatOpen(() => void openChat()),
       bridge.onVoiceMenu(onVoiceMenu),
       // 星图里点了「问她」「让她修」、主窗口对话页打的字：当成用户说的一句话
-      bridge.onChatSay((text) => {
+      bridge.onChatSay((text, pictures) => {
         clearScreenAsk()
         walkIfAsked(text)
-        conversation.send(text)
+        conversation.send(text, false, pictures)
       }),
       // 星图里双手合十：确认的必须正是她现在问的这一份修改
       bridge.onGestureApprove((id) => {
@@ -1070,7 +1070,7 @@ onMounted(async () => {
       bridge.onChatStop(() => conversation.interrupt()),
       // 主窗口对话页：重说一遍、改一下再发（正在说的时候不理）
       bridge.onChatRedo(() => void conversation.regenerate()),
-      bridge.onChatEdit((text) => void conversation.editLast(text))
+      bridge.onChatEdit((text, pictures) => void conversation.editLast(text, pictures))
     )
     subscriptions.push(
       bridge.onEntrance(({ phase, first, quiet }) => {

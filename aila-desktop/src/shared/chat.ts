@@ -10,13 +10,40 @@ export const BUILTIN_GESTURES: readonly BuiltinGesture[] = ['nod', 'shake', 'til
 /** 内置的，或者扩展包带的动作名（见 shared/extensions.ts；不认识的名字播放时忽略） */
 export type Gesture = BuiltinGesture | (string & {})
 
+export const MAX_CHAT_IMAGES = 2
+
+export interface ChatPicture {
+  url: string
+  ocr: string
+}
+
+export interface PasteImageResult {
+  text: string
+  image?: string
+}
+
+export type ChatContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string }; ocr: string }
+
 export interface ChatMessage {
   role: 'user' | 'assistant'
-  content: string
-  /** 对话记录里的编号：主进程用它查这句是不是「这段不记」时说的（发给 AI 服务前去掉） */
+  content: string | ChatContentPart[]
+  /** 对话记录编号由主进程用于查询这段对话的隐私标记。 */
   id?: string
-  /** 「这段不记」时说的：AI 服务不写进对话摘要，最新一句是的话这次不给记忆工具 */
   private?: boolean
+}
+
+/** IPC 只收本地预处理后的截图，不收远程地址。 */
+export function cleanChatPictures(raw: unknown): ChatPicture[] {
+  if (!Array.isArray(raw)) return []
+  return raw.slice(0, MAX_CHAT_IMAGES).flatMap((item: unknown) => {
+    if (!item || typeof item !== 'object' || !('url' in item) || typeof item.url !== 'string'
+      || item.url.length > 4_000_000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(item.url)) return []
+    return [{ url: item.url, ocr: 'ocr' in item && typeof item.ocr === 'string' ? item.ocr.slice(0, 6000) : '' }]
+  })
+}
+
+export function pictureNote(ocr: string): string {
+  return ocr.trim() ? `[图片：${ocr.trim()}]` : '[图片]'
 }
 
 /** offline：连不上本地 AI 服务；其余由 AI 服务归类 */

@@ -1,6 +1,6 @@
 /** 对话全文用于记录，口播片段和标签走原有的语音、打字队列。 */
 import { cleanSteps, MAX_STEPS, type ChatStep } from '../../../shared/steps'
-import type { ChatErrorCode, ChatEvent, ChatMessage, ConfirmAsk, Emotion, Gesture, LiveReply } from '../../../shared/chat'
+import { MAX_CHAT_IMAGES, pictureNote, type ChatContentPart, type ChatErrorCode, type ChatEvent, type ChatMessage, type ChatPicture, type ConfirmAsk, type Emotion, type Gesture, type LiveReply } from '../../../shared/chat'
 import type { RemoteChanges, StoredMessage } from '../../../shared/cloud'
 import type { Mouth } from '../avatar/types'
 import type { Behavior } from '../behavior/Behavior'
@@ -105,6 +105,8 @@ export class Conversation {
 
   /** 对话记录：带 id 和时间，方便本地保存、多设备合并 */
   private history: StoredMessage[] = []
+  /** 图片留在这一窗口的最近两张，历史记录与同步仍只保存文字和 OCR。 */
+  private pictureMessages = new Map<string, ChatContentPart[]>()
   private stream: ChatStream | null = null
   private shown = ''
   /**
@@ -210,12 +212,14 @@ export class Conversation {
   /** 启动时恢复上次的对话记录 */
   restore(saved: StoredMessage[]): void {
     this.history = trimHistory(saved.filter((m) => !m.deleted))
+    this.pictureMessages.clear()
   }
 
   /** 别的设备说的话同步过来了（或者记录被删了、退出登录清空了） */
   applyRemote(changes: RemoteChanges): void {
     if (changes.removed.includes('*')) {
       this.history = []
+      this.pictureMessages.clear()
       return
     }
     const removed = new Set(changes.removed)
@@ -226,13 +230,41 @@ export class Conversation {
     }
     merged.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))
     this.history = trimHistory(merged)
+    this.prunePictures()
   }
 
   /** heard：这句话是听来的（语音），气泡里先复述一下，让用户知道她听对了没有 */
-  send(text: string, heard = false): void {
+  send(text: string, heard = false, pictures: ChatPicture[] = []): void {
     this.begin(false)
-    this.record('user', text)
+    const images = pictures.slice(-MAX_CHAT_IMAGES)
+    const content = images.length ? [text, ...images.map(({ ocr }) => pictureNote(ocr))].filter(Boolean).join('\n').slice(0, 8000) : text
+    const message = this.record('user', content)
+    if (images.length) {
+      const parts: ChatContentPart[] = text ? [{ type: 'text', text }] : []
+      parts.push(...images.map(({ url, ocr }) => ({ type: 'image_url' as const, image_url: { url }, ocr })))
+      this.pictureMessages.set(message.id, parts)
+      this.prunePictures()
+    }
     this.startReply(heard ? text : null)
+  }
+
+  private prunePictures(): void {
+    let remaining = MAX_CHAT_IMAGES
+    const visible = new Set(this.history.map(({ id }) => id))
+    for (const [id, saved] of [...this.pictureMessages].reverse()) {
+      if (!visible.has(id) || !remaining) {
+        this.pictureMessages.delete(id)
+        continue
+      }
+      const parts = [...saved]
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const part = parts[i]
+        if (part.type !== 'image_url') continue
+        if (remaining) remaining--
+        else parts[i] = { type: 'text', text: pictureNote(part.ocr) }
+      }
+      this.pictureMessages.set(id, parts)
+    }
   }
 
   /**
@@ -252,12 +284,15 @@ export class Conversation {
   }
 
   /** 改一下你上一句再发：删掉你上一句和她后面的回答，发改过的这句 */
-  editLast(text: string): boolean {
-    if (this.replying || !text.trim()) return false
+  editLast(text: string, pictures: ChatPicture[] = []): boolean {
+    if (this.replying || (!text.trim() && !pictures.length)) return false
     const i = this.history.map((m) => m.role).lastIndexOf('user')
     if (i < 0) return false
-    for (const m of this.history.splice(i)) this.onRemove(m.id)
-    this.send(text)
+    for (const m of this.history.splice(i)) {
+      this.pictureMessages.delete(m.id)
+      this.onRemove(m.id)
+    }
+    this.send(text, false, pictures)
     return true
   }
 
@@ -267,7 +302,7 @@ export class Conversation {
     this.behavior.setThinking(true)
     this.onBubble(heardText !== null ? `「${heardText}」\n……` : '……', null)
     // 复制一份普通对象，跨进程传输不能带 Vue 的响应式代理
-    const snapshot = this.history.map((m) => ({ role: m.role, content: m.content, id: m.id }))
+    const snapshot = this.history.map((m) => ({ role: m.role, content: this.pictureMessages.get(m.id) ?? m.content, id: m.id }))
     this.stream = this.transport.start(snapshot, (ev) => this.onEvent(ev))
     this.liveStatus = ''
     this.emitLive('waiting')

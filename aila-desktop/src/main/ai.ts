@@ -1,5 +1,6 @@
 // 主进程调用本地 AI 服务的几个接口：设置、资料库、技能包、看屏幕的状态。对话和语音合成在 index.ts 里
 import type { EngineOption } from '../shared/agent'
+import type { PasteImageResult } from '../shared/chat'
 import { readFile, stat } from 'fs/promises'
 import { basename } from 'path'
 import type { KnowledgeAddResult, KnowledgeDoc, MemoryEpisode, SkillInfo, SkillOverrides } from '../shared/cloud'
@@ -9,6 +10,7 @@ import type {
   AiResult,
   AiSettings,
   AiSettingsUpdate,
+  AiTestResult,
   AndroidStatus,
   CodeProject,
   FixStats,
@@ -199,9 +201,9 @@ export function brainModels(aiUrl: string): Promise<AiResult<EngineOption[]>> {
   return attempt(async () => json<EngineOption[]>(await fetch(`${aiUrl}/chat/brain/models`, { signal: AbortSignal.timeout(120_000) })))
 }
 
-export function testLlm(aiUrl: string): Promise<AiResult<{ ok: boolean; message: string }>> {
+export function testLlm(aiUrl: string): Promise<AiResult<AiTestResult>> {
   return attempt(async () =>
-    json<{ ok: boolean; message: string }>(await fetch(`${aiUrl}/settings/test`, { method: 'POST', signal: AbortSignal.timeout(30_000) }))
+    json<AiTestResult>(await fetch(`${aiUrl}/settings/test`, { method: 'POST', signal: AbortSignal.timeout(45_000) }))
   )
 }
 
@@ -352,10 +354,10 @@ export function getAgendaToday(aiUrl: string): Promise<AiResult<AgendaList>> {
 }
 
 /** 接下来几分钟内开始的会（会前提醒） */
-/** 粘贴进对话框的截图：AI 服务在本机认出里面的字（密钥打码），图不发给大模型 */
-export function ocrImage(aiUrl: string, image: string): Promise<AiResult<{ text: string }>> {
+/** 粘贴的截图在本机识字，能看图时也生成待发送的 JPEG。 */
+export function ocrImage(aiUrl: string, image: string): Promise<AiResult<PasteImageResult>> {
   return attempt(async () =>
-    json(
+    json<PasteImageResult>(
       await fetch(`${aiUrl}/chat/ocr`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },

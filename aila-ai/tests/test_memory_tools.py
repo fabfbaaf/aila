@@ -160,6 +160,9 @@ def test_off_record_request_has_no_memory_tools_and_no_digest(monkeypatch: Any) 
     try:
         client = TestClient(app)
         history = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"第{i}句", "private": i < 4} for i in range(200)]
+        history[0]["content"] = [{"type": "text", "text": "第0句"}, {
+            "type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AA=="}, "ocr": "不记的图片文字",
+        }]
         history[-1] = {"role": "user", "content": "这段别记", "private": True}
         assert client.post("/chat", json={"messages": history}).status_code == 200
         history[-1] = {"role": "user", "content": "现在记吧", "private": False}
@@ -169,4 +172,5 @@ def test_off_record_request_has_no_memory_tools_and_no_digest(monkeypatch: Any) 
     assert "remember" not in seen[0] and "forget" not in seen[0]
     assert "remember" in seen[1]
     assert digested and all("第0句" not in d and "第3句" not in d for d in digested)  # 不记的那几句不写进摘要
+    assert all("不记的图片文字" not in "\n".join(d) for d in digested)
     assert any("第4句" in d for d in digested)
