@@ -29,6 +29,11 @@ class Recall:
 
     memories: list[Memory]
     embedder: Any = None
+    # 记忆库（memory/store.py）和全部记忆（含以前的版本、忘掉的）：「记忆当工具」的 recall_memory 用
+    store: Any = None
+    everything: list[Memory] | None = None
+    # 记忆笔记（memory/notes.py）：给了就连笔记一起查（memoryMode="notes"）
+    notes: Any = None
 
 
 RECALL: ContextVar[Recall | None] = ContextVar("aila_memory_recall", default=None)
@@ -164,3 +169,57 @@ def memory_skill() -> Skill:
             lambda _: "正在忘掉一件事",
         ),
     ])
+
+
+# ---------- 记忆当工具（像 Claude 那样） ----------
+#
+# 自动塞（memoryMode auto）：每句话前面的 <背景> 里由程序挑好几条记忆放进去（routes/chat.py 的 memory_context）。
+# 记忆当工具：<背景> 里最多一小段基本情况（默认的 core），她先理解问题，觉得要用再自己查（recall_memory），查什么词也由她定。
+# 查出来的和自动塞的是同一套挑法（chat_context + past_context），再加上记忆笔记（notes、core）。
+# 几种用法用同一组题比过（scripts/eval_memory_modes.py），默认 core；auto 时不给这个工具。
+# 技能包菜单里能关：关了她只知道常驻的那一小段，以前的事、做过的事查不了。
+
+
+def memory_lookup_skill() -> Skill:
+    async def recall_memory(args: dict[str, Any]) -> str:
+        import asyncio
+
+        from ..memory.episodes import chat_context
+        from ..memory.maintenance import past_context
+
+        query = " ".join(str(args.get("query", "")).split())[:200]
+        if len(query) < 2:
+            return "要查什么？写几个关键词或一句话。"
+        recall = RECALL.get() or Recall([])
+        now = datetime.now().astimezone()
+
+        def look() -> tuple[str, str]:
+            try:
+                text = chat_context(recall.store, recall.memories, query, recall.embedder, now)
+            except Exception:  # noqa: BLE001  记忆库坏了：退回不查库的挑法
+                text = chat_context(None, recall.memories, query, recall.embedder, now)
+            return text, past_context(recall.everything or recall.memories, query, recall.embedder)
+
+        text, past = await asyncio.to_thread(look)
+        body = text.partition("\n")[2].strip()  # 第一行是今天的日期，背景里已经有了
+        noted = ""
+        if recall.notes is not None:
+            try:
+                parts = await asyncio.to_thread(recall.notes, query)
+            except Exception:  # noqa: BLE001  笔记查不了就只用记忆
+                parts = []
+            if parts:
+                noted = "整理过的记忆笔记里：\n" + "\n".join(f"- {p[:500]}" for p in parts)
+        found = "\n".join(part for part in (body, past.strip(), noted) if part)
+        return found or "记忆里没有和这个相关的。照实说不知道，不要编。"
+
+    return Skill("memory_lookup", "查记忆", "她要用的时候自己去查对你的记忆：以前的事、你们一起做过的事、项目的经过", [Tool(
+        "recall_memory",
+        "查你对用户的长期记忆：他是谁、喜好和习惯、日程、你们以前聊过和一起做过的事、他以前的情况（比如搬家前住哪）。"
+        "<背景> 里最多只有一小段基本情况，细节不在那里：用户问到他自己、你们以前的事，或者回答要看他的情况（推荐吃什么、安排时间、关心近况）时，先用它查。"
+        "query 写要查的事，问以前的情况时写上「以前」。查不到就照实说不知道，不要编。",
+        {"type": "object", "properties": {"query": {"type": "string", "description": "要查的事，比如「用户的猫」「上次登录 502 的问题」「以前住哪」"}},
+         "required": ["query"]},
+        recall_memory,
+        lambda _: "正在想你说过的事",
+    )])

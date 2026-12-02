@@ -358,3 +358,30 @@ def test_untitled_approval_uses_the_name_from_the_tool_start(tmp_path: Path) -> 
             schema.PermissionOption(option_id="n", name="n", kind="reject_once")]
     assert brain.on_permission(schema.ToolCallUpdate(tool_call_id="t1", kind="execute"), opts).outcome.option_id == "y"
     assert brain.on_permission(schema.ToolCallUpdate(tool_call_id="t2", kind="execute"), opts).outcome.option_id == "n"
+
+
+@pytest.mark.anyio
+async def test_text_from_an_older_session_does_not_leak_into_the_current_one(tmp_path: Path) -> None:
+    """上一句被截断时旧会话还在往下说：那些话不能出现在下一句的回答里"""
+    brain = AgentBrain("codex", tmp_path, "http://127.0.0.1:9", spawn=lambda *a, **k: None,
+                       launcher=lambda e, d: ("node", ["x.js"], {}))
+    brain._sid = "new"
+    brain._queue = asyncio.Queue()
+    chunk = lambda text: schema.AgentMessageChunk(content=schema.TextContentBlock(type="text", text=text))  # noqa: E731
+    brain.on_update(chunk("上一句迟到的话"), "old")
+    brain.on_update(chunk("这一句的话"), "new")
+    brain.on_update(chunk("没带会话号的也收"))
+    got = []
+    while not brain._queue.empty():
+        got.append(brain._queue.get_nowait())
+    assert got == ["这一句的话", "没带会话号的也收"]
+
+
+def test_used_an_aila_tool_then_refused_and_silent_still_gets_a_nudge(tmp_path: Path) -> None:
+    """查完记忆又想自己列目录（不批），然后一声不吭：以前因为「用过艾拉的工具」不提醒，回答是空的（记忆评测里查出来的）"""
+    ls = schema.ToolCallUpdate(tool_call_id="d", title="Get-ChildItem -Force", raw_input={"command": "Get-ChildItem -Force"})
+    brain, conns = make(tmp_path, [("tool", ("set_reminder", {"what": "喝水"})), ("ask_first", ls),
+                                   ("say_later", "测试用 pytest -q 跑。")])
+    events = asyncio.run(collect(brain, convo("tea-shop 的测试怎么跑")))
+    assert conns[0].answers == ["n"] and len(conns[0].prompts) == 2
+    assert "pytest" in "".join(e.get("text", "") for e in events if e["type"] == "text")

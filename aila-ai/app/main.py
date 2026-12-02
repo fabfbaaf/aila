@@ -45,7 +45,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     deps.get_meetings().start()  # 会前 10 分钟提醒到手机
     if (deps.settings.data_dir / STATE_FILE).is_file():
         deps.get_runtime().taskwork.start()
+    if deps.settings.memory_notes:
+        deps.get_notes_keeper().start()  # 记忆笔记跟着记忆变（桌面端一会儿就会推来记忆，那时整理第一次）
     yield
+    await deps.get_notes_keeper().stop()
     await deps.get_meetings().stop()
     await deps.get_scheduler().stop()
     await deps.get_phone_server().stop()

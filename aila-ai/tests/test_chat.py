@@ -89,6 +89,7 @@ def test_system_prompt_is_sent_first(client: TestClient) -> None:
 
 
 def test_background_includes_past_memories_only_on_relevant_historical_questions(client: TestClient) -> None:
+    """自动塞（memoryMode auto）时的挑法；默认的 core 以前的版本要她自己查（test_memory_modes.py）"""
     model = FakeModel(["知道了"])
     use_model(model)
     stamp = "2026-11-19T12:00:00Z"
@@ -99,12 +100,12 @@ def test_background_includes_past_memories_only_on_relevant_historical_questions
         {"id": "past-pet", "content": "用户养了一只金毛", "archivedAt": stamp},
     ]
     for question in ("我在哪上班", "我以前养过什么宠物", "提交之前检查上班记录", "我以前住在哪"):
-        response = client.post("/chat", json={"messages": [{"role": "user", "content": question}], "memories": memories})
+        response = client.post("/chat", json={"messages": [{"role": "user", "content": question}], "memories": memories, "memoryMode": "auto"})
         assert response.status_code == 200
         background = model.received[-1]["content"].split("</背景>", 1)[0]
         assert "甲公司" not in background and "丙公司" not in background
 
-    response = client.post("/chat", json={"messages": [{"role": "user", "content": "我以前在哪上班"}], "memories": memories})
+    response = client.post("/chat", json={"messages": [{"role": "user", "content": "我以前在哪上班"}], "memories": memories, "memoryMode": "auto"})
     assert response.status_code == 200
     background = model.received[-1]["content"].split("</背景>", 1)[0]
     assert "乙公司" in background

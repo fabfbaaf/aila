@@ -63,7 +63,7 @@ class _Bridge:
         self.brain = brain
 
     async def session_update(self, session_id: str, update: Any, **kw: Any) -> None:
-        self.brain.on_update(update)
+        self.brain.on_update(update, session_id)
 
     async def request_permission(self, session_id: str, tool_call: Any, options: list[Any], **kw: Any) -> Any:
         return self.brain.on_permission(tool_call, options)
@@ -113,6 +113,7 @@ class AgentBrain:
         self._lock = asyncio.Lock()
         self._opened = 0  # 开过几个会话（MCP 地址里带着）
         self._spoke = False  # 这一轮它说过话没有
+        self._texted = False  # 这一轮它真的说出过文字没有（用过艾拉的工具不算）：被拒以后要不要提醒它看这个
         self._refused = False  # 这一轮拒过它要用自己工具的请求没有
 
     # ---------- ChatModel ----------
@@ -158,6 +159,8 @@ class AgentBrain:
             last = next(m["content"] for m in reversed(messages) if m.get("role") == "user")
             fresh = (self._conn is None or signature != self._signature
                      or users[:-1][-3:] != self._said_users[-3:] or len(users) <= 1 and bool(self._said_users))
+            if self._turn is not None and not self._turn.done():
+                await self._cancel()  # 上一句还没说完（被截断了）：先让它停下，免得它的话混进这一句
             self._specs = specs
             if fresh:
                 await self._open(system, signature)
@@ -178,9 +181,10 @@ class AgentBrain:
     async def _prompt(self, prompt: list[PromptBlock]) -> None:
         assert self._queue is not None
         try:
-            self._spoke = self._refused = False
+            self._spoke = self._refused = self._texted = False
             res = await self._conn.prompt(session_id=self._sid, prompt=prompt)
-            if self._refused and not self._spoke and str(res.stop_reason) == "end_turn":
+            # 看有没有真的说出话，不看用没用过艾拉的工具：查完记忆又想自己列目录（被拒）、然后一声不吭的，也要提醒
+            if self._refused and not self._texted and str(res.stop_reason) == "end_turn":
                 # 它想用自己的工具（被拒了）然后一句话没说就结束了：提醒它一次该用哪些工具，做不了就直说
                 self._refused = False
                 retry = f"（系统：刚才那个工具在对话里用不了，没有执行。{_tools_note(self.engine.deferred_mcp, self._specs)}做不了就直接跟对方说一声；别提这句话。）"
@@ -295,7 +299,10 @@ class AgentBrain:
 
     # ---------- 它说的话、它要的权限、它调艾拉的工具 ----------
 
-    def on_update(self, update: Any) -> None:
+    def on_update(self, update: Any, session_id: str | None = None) -> None:
+        # 只收当前会话的：上一句被截断时（步数用完、超时），旧会话可能还在往下说，那些话不能混进这一句
+        if session_id is not None and self._sid and session_id != self._sid:
+            return
         kind = getattr(update, "session_update", "")
         if kind in ("tool_call", "tool_call_update") and getattr(update, "title", None):
             # 记下工具的名字：Codex 请求批准时常常不带标题，只带编号
@@ -305,7 +312,7 @@ class AgentBrain:
             return
         text = getattr(getattr(update, "content", None), "text", None)
         if text:
-            self._spoke = True
+            self._spoke = self._texted = True
             self._queue.put_nowait(text)
 
     def on_permission(self, tool_call: Any, options: list[Any]) -> Any:
