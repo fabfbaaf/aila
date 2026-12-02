@@ -12,6 +12,8 @@ export interface ChatStep {
   label: string
   links: string[]
   chatRefs?: string[]
+  /** 她当场记下、忘掉的一件事（shared/memoryChip.ts）：undo 是主进程给的撤销编号，undone 是撤销过了 */
+  memory?: { undo: string; undone?: boolean }
 }
 
 export const MAX_STEPS = 12
@@ -41,7 +43,9 @@ export function cleanSteps(raw: unknown): ChatStep[] {
     const links = Array.isArray((s as { links?: unknown }).links) ? (s as { links: unknown[] }).links.filter(isPublicLink).slice(0, MAX_LINKS) : []
     const refs = (s as { chatRefs?: unknown }).chatRefs
     const chatRefs = Array.isArray(refs) ? [...new Set(refs.filter((id): id is string => typeof id === 'string' && /^[\w-]{1,64}$/.test(id)))].slice(0, 5) : []
-    out.push({ label: label.slice(0, 120), links, ...(chatRefs.length ? { chatRefs } : {}) })
+    const mem = (s as { memory?: { undo?: unknown; undone?: unknown } }).memory
+    const memory = mem && typeof mem.undo === 'string' && mem.undo.length <= 64 ? { undo: mem.undo, ...(mem.undone === true ? { undone: true } : {}) } : null
+    out.push({ label: label.slice(0, 120), links, ...(chatRefs.length ? { chatRefs } : {}), ...(memory ? { memory } : {}) })
     if (out.length >= MAX_STEPS) break
   }
   return out

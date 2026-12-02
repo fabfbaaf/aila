@@ -110,4 +110,15 @@ export const EN15: Record<string, string> = {
   人设补充: "Persona notes",
   "比如：喜欢猫；怕打雷；累了会说「充电中」。不填就是她本来的样子。": "e.g. likes cats; scared of thunder; says \"recharging\" when tired. Leave empty to keep her as she is.",
   "她的性格底子是安静、认真、有点笨拙、喜欢茶。这里写的喜好、习惯、说话方式会加在上面；安全和确认的规则不变。": "At heart she is quiet, earnest, a little clumsy and fond of tea. Likes, habits and ways of speaking written here are added on top; safety and confirmation rules stay the same.",
+  // 对话里当场记住、忘掉（shared/memoryChip.ts 的前半句由 ChatHistoryPage 的 chipText 翻）
+  "{what}：{text}": "{what}: {text}",
+  记下了: "Remembered",
+  改了: "Updated",
+  忘掉了: "Forgot",
+  撤销了: "Undone",
+  "这条撤销不了了（重启过）：去「记忆」页改。": "This one can't be undone anymore (the app restarted). Change it on the Memory page.",
+  "开着的时候说的话她不会记进记忆（重启或 30 分钟不说话自动关）": "While this is on, she won't remember what you say (turns off after a restart or 30 minutes of quiet)",
+  "这段不记：开着": "Off the record: on",
+  这段不记: "Off the record",
+  "这段对话不记：说的话照常留在对话记录里，但她不会记进记忆，也不写进对话摘要。": "Off the record: messages stay in the chat history, but she won't save them to memory or include them in conversation summaries.",
 }

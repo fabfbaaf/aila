@@ -23,6 +23,8 @@ export interface KeeperDeps {
   extract(req: ExtractRequest): Promise<MemoryOp[]>
   /** 记忆变了：刷新界面、触发同步 */
   onChanged(): void
+  /** 「这段不记」时说的话（main/offRecord.ts）：不拿去整理 */
+  skip?(id: string): boolean
 }
 
 /** 她说完话后等一会儿再整理：你可能马上接着说，攒在一起整理一次 */
@@ -112,8 +114,10 @@ export class MemoryKeeper {
   }
 
   private async once(): Promise<void> {
-    const recent = pendingWindow(this.deps.history.visible(), this.lastDone)
-    const last = recent.at(-1)
+    const span = pendingWindow(this.deps.history.visible(), this.lastDone)
+    const last = span.at(-1)
+    const recent = span.filter((m) => !this.deps.skip?.(m.id))
+    if (last && last.id !== this.lastDone && !recent.some((m) => m.role === 'user')) this.lastDone = last.id // 全是不记的：跳过去
     if (!last || last.id === this.lastDone || !recent.some((m) => m.role === 'user')) return
     try {
       const ops = await this.deps.extract({

@@ -20,6 +20,7 @@ import { HistoryStore } from './history'
 import { forAi, MemoryKeeper, type ExtractRequest, type MemoryForAi } from './keeper'
 import { onSaveProblem, saveProblems, type SaveProblem } from './persist'
 import { MemoryStore } from './memories'
+import { memoryLabel, undoOp } from '../../shared/memoryChip'
 import { SyncEngine, type SocketLike } from './sync'
 import { tm } from '../lang'
 
@@ -54,6 +55,8 @@ export interface AccountDeps {
   onMemories(list: StoredMemory[]): void
   /** 请本地 AI 服务整理记忆 */
   extractMemories(req: ExtractRequest): Promise<MemoryOp[]>
+  /** 后台整理记忆时跳过这句吗（main/offRecord.ts：「这段不记」时说的、她已经当场记过忘过的） */
+  offRecord?(id: string): boolean
   /** 聊天记录、记忆存不进文件（problem 是 null：又存上了），主进程记进日志 */
   onSaveProblem?(problem: SaveProblem | null, file: string): void
 }
@@ -71,12 +74,6 @@ export class Account {
   private engine: SyncEngine | null = null
   private stateFile: string
 
-  /** 15 会提供当前进程的隐私标记。索引检查和保存消息在同一进程，不等标记写盘。 */
-  isHistoryPrivate(id: string): boolean {
-    const check = 'offRecord' in this.deps ? this.deps.offRecord : undefined
-    return typeof check === 'function' && check(id) === true
-  }
-
   constructor(private deps: AccountDeps) {
     this.stateFile = join(deps.dataDir, 'cloud.json')
     this.history = new HistoryStore(join(deps.dataDir, 'history.json'))
@@ -87,7 +84,8 @@ export class Account {
       history: this.history,
       memories: this.memories,
       extract: deps.extractMemories,
-      onChanged: () => this.memoriesChanged()
+      onChanged: () => this.memoriesChanged(),
+      skip: (id) => deps.offRecord?.(id) ?? false
     })
     this.state = this.loadState()
     // 聊天记录、记忆存不进文件（或者又存上了）：运行状态页跟着变，日志里记一笔
@@ -143,6 +141,14 @@ export class Account {
     if (op.op === 'update' && !this.memories.list().some((m) => m.id === op.id)) return false
     if (this.memories.apply([op])) this.memoriesChanged()
     return true
+  }
+
+  /** 她在对话里当场记、忘的一件事：执行，返回显示的话和撤销用的操作（没变化返回 null） */
+  applyChatMemory(op: MemoryOp): { label: string; undo: MemoryOp | null } | null {
+    const done = this.memories.applyOne(op)
+    if (!done) return null
+    this.memoriesChanged()
+    return { label: memoryLabel(op, done.before), undo: undoOp(op, done.before, done.addedId) }
   }
 
   forgetEverything(): number {
