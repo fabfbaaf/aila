@@ -13,15 +13,25 @@ HEARTBEAT_SECONDS = 15.0
 PING = ": ping\n\n"
 
 
-async def with_heartbeat(chunks: AsyncIterator[str], interval: float = HEARTBEAT_SECONDS) -> AsyncIterator[str]:
+async def with_heartbeat(chunks: AsyncIterator[str], interval: float = HEARTBEAT_SECONDS, *,
+                         updates: asyncio.Queue[str] | None = None) -> AsyncIterator[str]:
     """把一串已经拼好的 SSE 文本原样往外送；中间超过 interval 秒没有新的就插一行心跳"""
     it = chunks.__aiter__()
     pending: asyncio.Future[str] | None = asyncio.ensure_future(it.__anext__())
+    update = asyncio.create_task(updates.get()) if updates is not None else None
     try:
         while True:
-            done, _ = await asyncio.wait({pending}, timeout=interval)
+            waiting = {pending} if update is None else {pending, update}
+            done, _ = await asyncio.wait(waiting, timeout=interval, return_when=asyncio.FIRST_COMPLETED)
             if not done:
                 yield PING
+                continue
+            if update is not None and update in done and updates is not None:
+                yield update.result()
+                for _ in range(updates.qsize()):
+                    yield updates.get_nowait()
+                update = asyncio.create_task(updates.get())
+            if pending not in done:
                 continue
             try:
                 chunk = pending.result()
@@ -31,6 +41,10 @@ async def with_heartbeat(chunks: AsyncIterator[str], interval: float = HEARTBEAT
             yield chunk
             pending = asyncio.ensure_future(it.__anext__())
     finally:
+        if update is not None:
+            update.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await update
         # 客户端断开、出错：停掉还在等的那一步，再把底下的生成器关掉
         if pending is not None and not pending.done():
             pending.cancel()

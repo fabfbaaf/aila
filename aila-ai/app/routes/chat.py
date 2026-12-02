@@ -33,7 +33,6 @@ from ..brain import SERVER_NAME as BRAIN_SERVER, BrainError
 from ..runtime.localagents import LocalAgentError
 from ..i18n import localize, localize_event
 from ..sse import with_heartbeat
-from ..tags import Event
 from ..tools import SkillRegistry
 from ..tools.memory import RECALL, Recall
 from ..memory.recall import describe
@@ -99,6 +98,8 @@ class ChatRequest(BaseModel):
     #   以前的版本、经历、项目细节她用 recall_memory 自己查，连记忆笔记一起查
     # auto：每句话前面自动带上挑好的记忆；tool：不自动带，只给 recall_memory；notes：tool 再连笔记一起查
     memoryMode: Literal["auto", "tool", "notes", "core"] = "core"
+    # 仅桌面端用来移动常驻指针，不进入模型上下文。
+    desktopPointer: bool = False
 
     @model_validator(mode="after")
     def limit_images(self) -> "ChatRequest":
@@ -192,7 +193,7 @@ def herself_note() -> str:
         return ""
 
 
-def sse(event: Event) -> str:
+def sse(event: dict[str, Any]) -> str:
     return f"data: {json.dumps(localize_event(event), ensure_ascii=False)}\n\n"  # 英文界面时给人看的字段换成英文
 
 
@@ -260,6 +261,12 @@ async def chat(
     notes = (lambda q: search_notes(deps.get_knowledge(), q)) if req.memoryMode in ("notes", "core") else None
     RECALL.set(Recall(active(everything, datetime.now().astimezone()), embedder, store, everything, notes))
 
+    pointer_updates: asyncio.Queue[str] | None = asyncio.Queue() if req.desktopPointer else None
+
+    def move_pointer(point: list[int] | None) -> None:
+        if pointer_updates is not None:
+            pointer_updates.put_nowait(sse({"type": "desktop_pointer", "point": point}))
+
     async def events() -> AsyncIterator[str]:
         try:
             chat_tools = toolbox
@@ -269,7 +276,8 @@ async def chat(
                 capable = native_brain.image_input is True if native_brain else False
                 if chat_accepts_images(s, agent_image_input=capable):
                     chat_tools = await asyncio.to_thread(registry.toolbox, skill_flags, vision=True)
-            async for event in run_agent(brain, messages, chat_tools, confirms, frozenset(m.name for m in motions)):
+            async for event in run_agent(brain, messages, chat_tools, confirms, frozenset(m.name for m in motions),
+                                         on_pointer=move_pointer if pointer_updates is not None else None):
                 yield sse(event)
             yield sse({"type": "done"})
         except (BrainError, LocalAgentError) as err:  # 本机 Agent 没登录、额度用完、断开了：原话告诉你
@@ -282,7 +290,8 @@ async def chat(
 
     # 客户端断开时 Starlette 会取消这个生成器，大模型请求和工具调用也随之停止，等着的确认也作废
     # 等你确认某个操作时可能好一会儿没事件：心跳让连接不被当成断了
-    return StreamingResponse(with_heartbeat(events()), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+    return StreamingResponse(with_heartbeat(events(), updates=pointer_updates),
+                             media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
 class ConfirmAnswer(BaseModel):

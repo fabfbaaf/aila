@@ -12,7 +12,8 @@ from PIL import Image
 
 from app import agent
 from app.confirm import Confirmations
-from app.desktop.session import STOPPED, DesktopTurn, contains_sensitive_input, element_rows, protected_window, recent_actions
+from app.desktop.session import (FOREGROUND_REQUIRED, STOPPED, VALUE_PATTERN, DesktopTurn,
+                                 contains_sensitive_input, element_rows, protected_window, recent_actions)
 from app.desktop.windows import DesktopUnavailable
 from app.llm import ToolCall
 from app.tools import SkillRegistry
@@ -34,7 +35,10 @@ def control(name: str, kind: str = "Edit", **values: Any) -> dict[str, Any]:
 class UI:
     def __init__(self) -> None:
         self.windows = [window("测试记事本", 1), window("另一个窗口", 2), window("密码管理器", 3)]
-        self.items = [control("正文"), control("发布", "Button"), control("保存", "Button")]
+        invoke = ["InvokePatternIdentifiers.Pattern"]
+        self.items = [control("正文", patterns=[VALUE_PATTERN]), control("发布", "Button", patterns=invoke),
+                      control("保存", "Button", patterns=invoke)]
+        self.watches: list[bool] = []
         self.stop = False
         self.writes: list[dict[str, Any]] = []
         self.closed = False
@@ -51,6 +55,8 @@ class UI:
             return self.items
         if op == "shot":
             return self.image
+        if op == "watch":
+            self.watches.append(kwargs["background"])
         if op in ("act", "launch"):
             self.writes.append(kwargs)
 
@@ -115,6 +121,7 @@ async def test_preview_is_local_and_window_grant_excludes_writes_with_side_effec
     assert "data:image" not in json.dumps(model.calls)
     assert len(ui.writes) == 3 and all(op.get("mode") == "type" for op in ui.writes)
     assert len(recent_actions(audit)) == 3
+    assert ui.watches == [True, True]
     assert "你好" not in audit.read_text(encoding="utf-8")
     assert monitors == 1 and ui.closed and confirms.waiting == 0
 
@@ -168,3 +175,57 @@ async def test_protected_never_reaches_window_read_or_shot() -> None:
     ui.items = [control("密码", sensitive=True)]
     with pytest.raises(DesktopUnavailable, match="敏感输入框"):
         await turn.read(1)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status,verified", [("done", 2), ("changed", 1), ("mismatch", 1), ("stopped", 1), ("focused", 1)])
+async def test_batch_form_uses_one_background_request_and_reports_progress(tmp_path, status, verified):
+    class BatchUI(UI):
+        async def call(self, op, **kwargs):
+            if op != "fill_form":
+                return await super().call(op, **kwargs)
+            self.writes.append(kwargs)
+            return {"status": status, "verified": verified}
+
+    ui = BatchUI()
+    ui.items = [control("公司名", patterns=[VALUE_PATTERN]), control("备注", patterns=[VALUE_PATTERN])]
+    turn = DesktopTurn(ui)
+    audit = tmp_path / "actions.jsonl"
+    fields = {"fields": [{"id": 1, "text": "样例公司"}, {"id": 2, "text": "测试备注"}]}
+    try:
+        assert "可后台填写" in await turn.read("测试记事本")
+        assert turn.needs_confirmation("fill_form", fields)
+        with pytest.raises(DesktopUnavailable, match="确认字段和值"):
+            await turn.execute("fill_form", fields, False, audit)
+        action, image = await turn.prepare("fill_form", fields)
+        assert "公司名：样例公司" in action.detail() and "备注：测试备注" in action.detail()
+        assert image and not action.allows_window_grant()
+        outcome = await turn.execute("fill_form", fields, True, audit)
+        assert f"已填并核对 {verified}/2" in outcome
+        assert ui.watches == [True] and len(ui.writes) == 1
+        assert [item["element"]["name"] for item in ui.writes[0]["fields"]] == ["公司名", "备注"]
+        assert "样例公司" not in audit.read_text(encoding="utf-8")
+        assert turn.granted is None and turn.window is None
+        if status == "stopped":
+            assert await turn.stopped_now() and STOPPED in turn.stop_message
+    finally:
+        await turn.close()
+
+
+@pytest.mark.anyio
+async def test_batch_rejects_duplicate_fields_and_implicit_mouse_fallback():
+    ui = UI()
+    ui.items = [control("普通字段", patterns=[VALUE_PATTERN]), control("需键鼠的字段"),
+                control("坐标按钮", "Button")]
+    turn = DesktopTurn(ui)
+    await turn.read("测试记事本")
+    with pytest.raises(DesktopUnavailable, match="只能填一次"):
+        await turn.prepare("fill_form", {"fields": [{"id": 1, "text": "1"}, {"id": 1, "text": "2"}]})
+    with pytest.raises(DesktopUnavailable, match="编号和文字"):
+        await turn.prepare("fill_form", {"fields": [{"id": 1, "text": "1", "submit": True}]})
+    with pytest.raises(DesktopUnavailable, match=FOREGROUND_REQUIRED):
+        await turn.prepare("fill_form", {"fields": [{"id": 2, "text": "测试"}]})
+    with pytest.raises(DesktopUnavailable, match=FOREGROUND_REQUIRED):
+        await turn.prepare("click", {"id": 3})
+    assert turn.needs_confirmation("click", {"id": 3, "foreground": True})
+    assert not ui.writes

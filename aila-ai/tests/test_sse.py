@@ -30,6 +30,27 @@ async def test_busy_stream_has_no_pings() -> None:
 
 
 @pytest.mark.anyio
+async def test_updates_arrive_while_the_tool_is_still_running() -> None:
+    updates: asyncio.Queue[str] = asyncio.Queue()
+    finish = asyncio.Event()
+
+    async def tool():
+        updates.put_nowait("指向第一项")
+        updates.put_nowait("指向第二项")
+        await finish.wait()
+        yield "填写完毕"
+
+    stream = with_heartbeat(tool(), updates=updates)
+    try:
+        assert await asyncio.wait_for(anext(stream), 1) == "指向第一项"
+        assert await asyncio.wait_for(anext(stream), 1) == "指向第二项"
+        finish.set()
+        assert [chunk async for chunk in stream] == ["填写完毕"]
+    finally:
+        await stream.aclose()
+
+
+@pytest.mark.anyio
 async def test_client_disconnect_closes_the_source() -> None:
     closed = asyncio.Event()
 
