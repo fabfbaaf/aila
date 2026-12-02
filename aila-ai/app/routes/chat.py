@@ -24,6 +24,7 @@ from ..memory.extract import extract_turn
 from ..discoveries import Discoveries, mock_topics
 from .discoveries import get_discoveries
 from ..memory.episodes import Line, chat_context
+from ..memory.chats import ChatIndexIn
 from ..memory.maintenance import Change, maintenance, past_context
 from ..memory.recall import MemoryVersion, active
 from ..memory.store import EPISODE, MemoryStore, version_json
@@ -352,6 +353,17 @@ async def maintain_memories(req: FactsIn, model: ChatModel = Depends(get_model))
         log.warning("定期整理记忆失败：%s", type(err).__name__)
         code, message = classify_error(err)
         raise HTTPException(status_code=502, detail={"code": code, "message": message}) from err
+
+
+@router.put("/memory/chat-index")
+async def chat_index(req: ChatIndexIn) -> dict[str, int]:
+    """桌面端按增量推送，索引只留在本机。"""
+    try:
+        changed = await asyncio.to_thread(lambda: req.sync(deps.get_chat_index()))
+    except Exception as err:
+        log.warning("聊天索引写不进去：%s", type(err).__name__)
+        raise HTTPException(status_code=503, detail="聊天索引暂时用不了。") from err
+    return {"changed": changed}
 
 
 @router.put("/memory/facts")

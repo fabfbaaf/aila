@@ -1,5 +1,5 @@
 /** 对话全文用于记录，口播片段和标签走原有的语音、打字队列。 */
-import { isPublicLink, MAX_LINKS, MAX_STEPS, type ChatStep } from '../../../shared/steps'
+import { cleanSteps, MAX_STEPS, type ChatStep } from '../../../shared/steps'
 import type { ChatErrorCode, ChatEvent, ChatMessage, ConfirmAsk, Emotion, Gesture, LiveReply } from '../../../shared/chat'
 import type { RemoteChanges, StoredMessage } from '../../../shared/cloud'
 import type { Mouth } from '../avatar/types'
@@ -603,7 +603,7 @@ export class Conversation {
       }
       case 'step':
         if (this.steps.length < MAX_STEPS && ev.label) {
-          this.steps.push({ label: ev.label, links: (ev.links ?? []).filter(isPublicLink).slice(0, MAX_LINKS) })
+          this.steps.push(...cleanSteps([ev]))
           this.emitLive()
         }
         break
@@ -672,7 +672,7 @@ export class Conversation {
     if (this.committed || !content || this.announcing) return
     this.committed = true
     const m = this.record('assistant', content)
-    if (this.steps.length) this.onSteps(m.id, this.steps.map((s) => ({ label: s.label, links: [...s.links], ...(s.memory ? { memory: { ...s.memory } } : {}) })))
+    if (this.steps.length) this.onSteps(m.id, cleanSteps(this.steps))
   }
 
   private record(role: StoredMessage['role'], content: string): StoredMessage {

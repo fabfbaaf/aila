@@ -39,6 +39,7 @@ const now = ref(new Date())
 const live = ref<LiveReply | null>(null)
 const draft = ref('')
 const scroller = ref<HTMLElement | null>(null)
+const focusedMessage = ref('')
 const input = ref<HTMLTextAreaElement | null>(null)
 const offs: (() => void)[] = []
 
@@ -97,6 +98,15 @@ async function toBottom(): Promise<void> {
   await nextTick()
   const el = scroller.value
   if (el) el.scrollTop = el.scrollHeight
+}
+
+async function jumpToMessage(id: string): Promise<void> {
+  query.value = ''
+  focusedMessage.value = id
+  await nextTick()
+  const target = document.getElementById(`chat-message-${id}`)
+  target?.focus({ preventScroll: true })
+  target?.scrollIntoView({ block: 'center' })
 }
 
 async function send(): Promise<void> {
@@ -504,7 +514,7 @@ onBeforeUnmount(() => {
       <div v-else-if="query && !groups.length" class="empty">{{ t('没有含「{q}」的话。', { q: query }) }}</div>
       <section v-for="g in groups" :key="g.key" class="day">
         <h3>{{ dayTitle(g) }}</h3>
-        <div v-for="m in g.items" :key="m.id" class="msg" :class="m.role">
+        <div v-for="m in g.items" :id="`chat-message-${m.id}`" :key="m.id" class="msg" :class="[m.role, { 'chat-target': focusedMessage === m.id }]" tabindex="-1">
           <span class="who">{{ m.role === 'user' ? t('你') : t('她') }}</span>
           <!-- eslint-disable-next-line vue/no-v-html -- renderMarkdown 先整段转义，只插固定标签 -->
           <div v-if="m.role === 'assistant'" class="text md" v-html="renderMarkdown(cleanText(m.content), t('复制'))" />
@@ -524,6 +534,7 @@ onBeforeUnmount(() => {
                 <li v-if="!s.memory">
                   {{ s.label }}
                   <a v-for="(l, li) in s.links" :key="li" href="#" :title="l" @click.prevent="bridge?.chatOpenLink(m.id, si, li)">{{ shortLink(l) }}</a>
+                  <button v-for="(id, ri) in s.chatRefs" :key="id" type="button" class="ghost" :disabled="!messages.some((item) => item.id === id)" @click="jumpToMessage(id)">{{ t('查看原话 {n}', { n: ri + 1 }) }}</button>
                 </li>
               </template>
             </ol>
@@ -542,7 +553,10 @@ onBeforeUnmount(() => {
           <!-- eslint-disable-next-line vue/no-v-html -- 同上 -->
           <div v-if="live.text" class="md" v-html="renderMarkdown(cleanText(live.text), t('复制'))" />
           <ol v-if="live.steps?.length" class="live-steps">
-            <li v-for="(s, si) in live.steps" :key="si">✓ {{ s.memory ? chipText(s.label) : s.label }}</li>
+            <li v-for="(s, si) in live.steps" :key="si">
+              ✓ {{ s.memory ? chipText(s.label) : s.label }}
+              <button v-for="(id, ri) in s.chatRefs" :key="id" type="button" class="ghost" :disabled="!messages.some((item) => item.id === id)" @click="jumpToMessage(id)">{{ t('查看原话 {n}', { n: ri + 1 }) }}</button>
+            </li>
           </ol>
           <div v-if="live.status" class="status">{{ live.status }}</div>
           <div v-else-if="live.phase === 'waiting'" class="status">{{ t('在想……') }}</div>
@@ -621,6 +635,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.chat-target {
+  outline: 1px solid var(--accent);
+  outline-offset: 3px;
+}
 .history {
   position: relative;
   display: grid;

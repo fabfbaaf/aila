@@ -56,6 +56,7 @@ EVENT_FIELDS = {
     "tool_progress": ("text",),
     "confirm": ("action", "detail", "reason"),
     "status": ("text",),
+    "step": ("label",),
     "error": ("message",),
     "plan_pause": ("text",),
     "merge": ("reason",),

@@ -87,11 +87,19 @@ async def run_agent(
             finally:
                 EMIT.reset(token)
             add_result(call, result)
+            if call.name == "search_chats":
+                step = step_event(call.name, toolbox.status(call), call.arguments, result)
+                refs = next((event["ids"] for event in side if event.get("type") == "chat_refs"), [])
+                step.update(label=step["label"].replace("翻以前的对话", "翻了以前的对话", 1), links=[])
+                if refs:
+                    step["chatRefs"] = refs
+                yield step
             # 记忆工具自己推「记下了：……」（桌面端显示成能撤销的一条），不再重复一条「记一件事」
-            if not any(e.get("type") == "memory" for e in side):
+            elif not any(e.get("type") == "memory" for e in side):
                 yield step_event(call.name, toolbox.status(call), call.arguments, result)
             for event in side:  # 工具想告诉桌面端的事（比如打开工作窗口）
-                yield event  # type: ignore[misc]
+                if event.get("type") != "chat_refs":
+                    yield event  # type: ignore[misc]
 
 
 def _assistant_tool_message(text: str, calls: list[ToolCall]) -> dict[str, Any]:

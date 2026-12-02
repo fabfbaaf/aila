@@ -1,6 +1,12 @@
 """英文词典（四）：本机 Agent（Codex、Claude Code，runtime/localagents.py、runtime/external.py）"""
 
 EN4: dict[str, str] = {
+    "以前的对话": "Past chats",
+    "查找本机以前的聊天原话": "Search past chats on this device",
+    "正在翻以前的对话：{0}": "Searching past chats: {0}",
+    "翻了以前的对话：{0}": "Searched past chats: {0}",
+    "聊天索引暂时用不了。": "Chat search is temporarily unavailable.",
+    "日期范围的结束日期不能早于开始日期。": "The end date cannot come before the start date.",
     "没有叫 {0} 的工具。": "There is no tool called {0}.",
     "只能派给 {0}。": "Can only hand work to {0}.",
     "要写清楚让它做什么。": "Say clearly what it should do.",

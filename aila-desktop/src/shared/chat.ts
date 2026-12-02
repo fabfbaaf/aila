@@ -76,7 +76,7 @@ export type ChatEvent =
   /** 她在用工具（搜索、读网页），text 是给用户看的进度，比如「正在搜索「xxx」」 */
   | { type: 'status'; text: string }
   /** 一个工具做完了：做了什么、相关的网址（对话页上能展开看） */
-  | { type: 'step'; name: string; label: string; links: string[] }
+  | ({ type: 'step'; name: string } & ChatStep)
   /** 会改东西的操作（打开网页、发消息……）：回复暂停，等用户回答（POST /chat/confirm） */
   | ({ type: 'confirm' } & ConfirmAsk)
   | { type: 'confirm_end'; id: string; result: ConfirmResult }
