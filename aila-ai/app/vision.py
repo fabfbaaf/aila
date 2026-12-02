@@ -28,8 +28,11 @@ def model_can_see(model: str, mode: str = "auto") -> bool:
     return any(re.match(pattern, name) for pattern in VISION_MODEL_PATTERNS)
 
 
-def chat_can_see(settings: Settings) -> bool:
-    return not (settings.mock or settings.chat_brain) and model_can_see(settings.llm_model, settings.llm_vision)
+def chat_accepts_images(settings: Settings, *, agent_image_input: bool | None = False) -> bool:
+    """还没握手时可以在本地留图，实际发图由 ACP 能力决定。"""
+    if settings.chat_brain:
+        return agent_image_input is not False
+    return not settings.mock and model_can_see(settings.llm_model, settings.llm_vision)
 
 
 class TextPart(BaseModel):

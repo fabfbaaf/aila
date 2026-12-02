@@ -39,17 +39,21 @@ class FakeToolbox:
 
 
 class FakeConn:
-    def __init__(self, factory: Any, brain: AgentBrain, script: list) -> None:
+    def __init__(self, factory: Any, brain: AgentBrain, script: list, image_input: bool | None = None) -> None:
         self.bridge = factory(None)
         self.brain = brain
         self.script = script
         self.sessions: list[dict] = []
         self.prompts: list[str] = []
+        self.prompt_blocks: list[list] = []
         self.tool_results: list[str] = []
         self.fail: Exception | None = None
+        self.image_input = image_input
 
     async def initialize(self, **kw: Any) -> Any:
-        return schema.InitializeResponse(protocol_version=1)
+        capabilities = (schema.AgentCapabilities(prompt_capabilities=schema.PromptCapabilities(image=self.image_input))
+                        if self.image_input is not None else None)
+        return schema.InitializeResponse(protocol_version=1, agent_capabilities=capabilities)
 
     async def new_session(self, cwd: str, mcp_servers: list, system_prompt: Any = None, **kw: Any) -> Any:
         if self.fail:
@@ -68,6 +72,7 @@ class FakeConn:
 
     async def prompt(self, session_id: str, prompt: list, **kw: Any) -> Any:
         self.prompts.append(prompt[0].text)
+        self.prompt_blocks.append(prompt)
         for step, arg in self.script:
             if step == "say":
                 await self.bridge.session_update(session_id, schema.AgentMessageChunk(content=schema.TextContentBlock(type="text", text=arg)))
@@ -82,13 +87,13 @@ class FakeConn:
         return schema.PromptResponse(stop_reason="end_turn")
 
 
-def make(tmp_path: Path, script: list, engine: str = "codex") -> tuple[AgentBrain, list[FakeConn]]:
+def make(tmp_path: Path, script: list, engine: str = "codex", *, image_input: bool | None = None) -> tuple[AgentBrain, list[FakeConn]]:
     conns: list[FakeConn] = []
     holder: dict[str, AgentBrain] = {}
 
     @asynccontextmanager
     async def spawn(factory: Any, *a: Any, **kw: Any):
-        conn = FakeConn(factory, holder["b"], script)
+        conn = FakeConn(factory, holder["b"], script, image_input)
         conns.append(conn)
         yield conn, None
 
@@ -157,6 +162,34 @@ def test_recap_when_reopening_mid_conversation(tmp_path: Path) -> None:
     brain, conns = make(tmp_path, [("say", "好")])
     asyncio.run(collect(brain, convo("我叫小林", "你好小林", "我刚说我叫什么")))
     assert "对方：我叫小林" in conns[0].prompts[0] and conns[0].prompts[0].endswith("我刚说我叫什么")
+
+
+@pytest.mark.parametrize("image_input", [None, False, True])
+def test_screenshots_follow_negotiated_acp_capability(tmp_path: Path, image_input: bool | None) -> None:
+    brain, conns = make(tmp_path, [("say", "好")], image_input=image_input)
+    messages = convo("旧的菜单", "看到了", "这个按钮叫什么")
+    for index, name, data in [(1, "旧菜单", "YWJj"), (3, "新按钮", "ZGVm")]:
+        messages[index]["content"] = [
+            {"type": "text", "text": messages[index]["content"]},
+            {"type": "text", "text": f"[图片：{name}]"},
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}},
+        ]
+
+    async def go() -> None:
+        await collect(brain, messages)
+        await collect(brain, [*messages, {"role": "assistant", "content": "好"}, {"role": "user", "content": "为什么"}])
+
+    assert brain.image_input is None
+    asyncio.run(go())
+    conn = conns[0]
+    first, second = conn.prompt_blocks
+    assert brain.image_input is bool(image_input)
+    assert len(conn.sessions) == 1 and len(second) == 1 and second[0].text == "为什么"
+    assert "对方：旧的菜单" in first[0].text and "[图片：新按钮]" in first[0].text
+    assert "base64" not in first[0].text
+    assert [(block.mime_type, block.data) for block in first[1:]] == (
+        [("image/jpeg", "YWJj"), ("image/jpeg", "ZGVm")] if image_input else []
+    )
 
 
 def test_only_its_own_tools_are_allowed(tmp_path: Path) -> None:

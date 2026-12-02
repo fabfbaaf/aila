@@ -18,6 +18,17 @@
 - 桌面端 `npm.cmd run typecheck` 通过，Vitest 533 通过、1 跳过。
 - 在 Windows 的隐藏 Electron 测试窗口运行实际对话页，用本机替身模拟截图预处理。验证了粘贴后能显示预览，移除后不能发送空消息，再粘贴可以发送图片和 OCR。
 - Java `mvnw.cmd test` 31 通过。合入 `2e1edf9` 前后已核对服务端文件一致。
-- Gemini 真模型单图验收已获授权。检查时只在本机 Antigravity 的模型选择中发现 Gemini。隔离开发服务的兼容 API 配置为 `deepseek-flash`，且未配置密钥。后续复查时相应端口未运行服务。实际 Gemini 验收待有可用的兼容 API 配置。
 
-本机 Agent 目前通过文字桥接接收 OCR。后续可按各适配器协商的 ACP 图片能力构造图片内容块，有能力时使用图文分段，其他会话继续使用 OCR。
+## 本机 Agent 发图
+
+后续分支 `codex/agent-vision` 基于已经集成 16、17、18、19、21 的 `ec77b65`。这版使用用户已经登录的 Agent 来理解截图。
+
+- `aila-ai/app/brain.py` 读取 ACP 握手的 `promptCapabilities.image`，声明支持时发图块和 OCR。续聊只发新消息，重开 ACP 会话时补最近的图。能力未声明或关闭时只发 OCR。动作为艾拉自己的工具和权限流程负责。[ACP 能力声明](https://agentclientprotocol.com/protocol/v1/initialization)
+- `aila-ai/app/routes/chat.py`、`aila-ai/app/vision.py` 在粘贴时本地预处理。还未握手时先预览，用户发出后才打开 Agent 并决定是否发图。兼容 API 仍用原有设置。OCR、记忆和同步都走既有的文字处理。
+- `aila-ai/tests/test_brain.py`、`aila-ai/tests/test_vision.py` 覆盖能力声明为支持、不支持和省略时的行为，以及无 API Key 时的截图预处理、两图上限和会话复用。
+
+### 本机 Agent 验收
+
+- Windows 上用现有登录的 Antigravity 选 `gemini-4-hydrogen`，从 `/chat/ocr` 和 `/chat` 发一张获授权的合成界面图。没有配置直接 API 的 Key，测试图 OCR 留空。Gemini 从左上角蓝色按钮读出「ORBIT 731」。
+- Python 1113 通过、10 跳过（本地向量和语音模型未安装到测试工作区）。桌面端类型检查通过，Vitest 550 通过、1 跳过。Java 全部 32 项通过。
+- Codex、Claude Code 的真实模型发图尚未实测。主动截取当前桌面并用图操作仍由任务 20 实现。
