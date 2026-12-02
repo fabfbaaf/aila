@@ -20,7 +20,7 @@ from typing import Any
 from .confirm import Confirmations, Result
 from .llm import ChatModel, ImageToolResult, Message, ToolCall
 from .tags import Event, TagParser
-from .desktop.session import STOPPED, TURN, DesktopTurn
+from .desktop.session import TURN, DesktopTurn
 from .tools import EMIT, ToolError, Toolbox
 
 # 最多调用几轮工具；最后一轮不再提供工具，逼它根据已有信息直接回答。
@@ -53,14 +53,14 @@ async def run_agent(
             token = TURN.set(desktop)
             try:
                 if desktop.own_input:
-                    # 也在等模型和确认时看停止信号；鼠标或 Esc 可终止整轮。
+                    # 等模型和确认时也监听 Esc；前台操作还监听用户鼠标。
                     if stop is None:
                         stop = asyncio.create_task(desktop.wait_stop())
                     request = asyncio.create_task(anext(stream))
                     try:
                         await asyncio.wait((request, stop), return_when=asyncio.FIRST_COMPLETED)
                         if stop.done():
-                            event = {"type": "text", "text": STOPPED, "spoken": False}
+                            event = {"type": "text", "text": desktop.stop_message, "spoken": False}
                         else:
                             event = request.result()
                     finally:
@@ -74,7 +74,7 @@ async def run_agent(
             finally:
                 TURN.reset(token)
             if desktop.stopped:
-                yield {"type": "text", "text": STOPPED, "spoken": False}
+                yield {"type": "text", "text": desktop.stop_message, "spoken": False}
                 return
             yield event
     finally:
@@ -125,7 +125,7 @@ async def _run_agent(model: ChatModel, messages: list[Message], toolbox: Toolbox
         convo.append(_assistant_tool_message(text, calls))
         for call in calls:
             if desktop and await desktop.stopped_now():
-                yield {"type": "text", "text": STOPPED, "spoken": False}
+                yield {"type": "text", "text": desktop.stop_message, "spoken": False}
                 return
             approved = False
             remember = False
@@ -162,7 +162,7 @@ async def _run_agent(model: ChatModel, messages: list[Message], toolbox: Toolbox
                 EMIT.reset(token)
             result = add_result(call, result)
             if desktop and desktop.stopped:
-                yield {"type": "text", "text": STOPPED, "spoken": False}
+                yield {"type": "text", "text": desktop.stop_message, "spoken": False}
                 return
             if call.name == "search_chats":
                 step = step_event(call.name, toolbox.status(call), call.arguments, result)

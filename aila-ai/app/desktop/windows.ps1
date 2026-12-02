@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase, System.Drawing, System.Windows.Forms
-Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'
+$desktopCode = @'
 using System;
 using System.Drawing;
 using System.Runtime.InteropServices;
@@ -24,6 +24,7 @@ public static class AilaDesktop {
     [StructLayout(LayoutKind.Sequential)] public struct Input { public uint Type; public InputData Data; }
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc callback, IntPtr data);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rectangle);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, StringBuilder text, int max);
@@ -41,12 +42,14 @@ public static class AilaDesktop {
     [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
     [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
 
-    static volatile bool armed, watching, stopped;
+    static volatile bool armed, watching, stopped, stopOnMouse;
     static Form strip;
+    static Label stripLabel;
+    static PointerMark pointer;
+    static DateTime pointerUntil;
     static IntPtr mouseHook, keyHook;
     static HookProc watchMouse = MouseInput, watchKey = KeyInput;
     static ManualResetEvent ready = new ManualResetEvent(false);
-    static string stripText;
 
     class Notice : Form {
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -55,8 +58,35 @@ public static class AilaDesktop {
         }
     }
 
+    // 独立于系统光标的标记：图层不激活窗口，也不接收鼠标输入。
+    class PointerMark : Notice {
+        static readonly System.Drawing.Point[] Shape = {
+            new System.Drawing.Point(1, 1), new System.Drawing.Point(9, 24),
+            new System.Drawing.Point(14, 16), new System.Drawing.Point(23, 14)
+        };
+        public PointerMark() {
+            TopMost = true;
+            ShowInTaskbar = false;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            ClientSize = new Size(26, 26);
+            BackColor = Color.FromArgb(65, 38, 139);
+            Opacity = 0.98;
+            using (var path = new System.Drawing.Drawing2D.GraphicsPath()) {
+                path.AddPolygon(Shape);
+                Region = new Region(path);
+            }
+        }
+        protected override void OnPaint(PaintEventArgs e) {
+            using (var fill = new SolidBrush(Color.FromArgb(168, 113, 255)))
+                e.Graphics.FillPolygon(fill, Shape);
+            using (var border = new Pen(Color.White, 3))
+                e.Graphics.DrawPolygon(border, Shape);
+        }
+    }
+
     static IntPtr MouseInput(int code, IntPtr what, IntPtr data) {
-        if (armed && code >= 0 && (Marshal.ReadInt32(data, 12) & 1) == 0) stopped = true;
+        if (armed && stopOnMouse && code >= 0 && (Marshal.ReadInt32(data, 12) & 1) == 0) stopped = true;
         return CallNextHookEx(mouseHook, code, what, data);
     }
     static IntPtr KeyInput(int code, IntPtr what, IntPtr data) {
@@ -64,21 +94,25 @@ public static class AilaDesktop {
         return CallNextHookEx(keyHook, code, what, data);
     }
 
-    public static bool Watch(string title) {
+    public static bool Watch(string title, bool background) {
         if (strip == null) {
-            stripText = title;
             var thread = new Thread(ShowStrip);
             thread.IsBackground = true; thread.SetApartmentState(ApartmentState.STA); thread.Start();
         }
         if (!ready.WaitOne(3000) || mouseHook == IntPtr.Zero || keyHook == IntPtr.Zero || stopped) return false;
-        strip.Invoke(new Action(delegate { strip.Show(); }));
+        stopOnMouse = !background;
         watching = true;
         armed = true;
+        strip.Invoke(new Action(delegate {
+            stripLabel.Text = title;
+            if (!background) pointer.Hide();
+            strip.Show();
+        }));
         return !stopped;
     }
     public static void Pause() {
         armed = false;
-        if (strip != null && strip.IsHandleCreated) strip.Invoke(new Action(delegate { strip.Hide(); }));
+        if (strip != null && strip.IsHandleCreated) strip.Invoke(new Action(delegate { pointer.Hide(); strip.Hide(); }));
     }
     public static bool Stopped { get { return stopped; } }
     public static bool CanAct { get { return armed && !stopped; } }
@@ -95,10 +129,15 @@ public static class AilaDesktop {
             };
             var area = Screen.PrimaryScreen.WorkingArea;
             strip.Location = new System.Drawing.Point(area.Right - strip.Width - 16, area.Bottom - strip.Height - 16);
-            strip.Controls.Add(new Label { Text = stripText, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = SystemFonts.MessageBoxFont });
+            stripLabel = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = SystemFonts.MessageBoxFont };
+            strip.Controls.Add(stripLabel);
+            pointer = new PointerMark();
             var handle = strip.Handle;
             var timer = new System.Windows.Forms.Timer { Interval = 25 };
-            timer.Tick += delegate { if (stopped) strip.Hide(); };
+            timer.Tick += delegate {
+                if (stopped || DateTime.UtcNow >= pointerUntil) pointer.Hide();
+                if (stopped) strip.Hide();
+            };
             timer.Start(); ready.Set();
             Application.Run();
         } finally {
@@ -106,6 +145,16 @@ public static class AilaDesktop {
             if (mouseHook != IntPtr.Zero) UnhookWindowsHookEx(mouseHook);
             if (keyHook != IntPtr.Zero) UnhookWindowsHookEx(keyHook);
         }
+    }
+
+    public static void ShowPointer(IntPtr window, int x, int y) {
+        if (!CanAct || stopOnMouse || strip == null) return;
+        strip.Invoke(new Action(delegate {
+            if (!CanAct || At(x, y) != window) { pointer.Hide(); return; }
+            pointer.Location = new System.Drawing.Point(x, y);
+            pointerUntil = DateTime.UtcNow.AddMilliseconds(850);
+            pointer.Show();
+        }));
     }
 
     public static bool Focus(IntPtr window) {
@@ -168,6 +217,8 @@ public static class AilaDesktop {
     }
 }
 '@
+$backgroundCode = [IO.File]::ReadAllText([IO.Path]::Combine([IO.Path]::GetDirectoryName($env:AILA_DESKTOP_SCRIPT), 'background.cs'))
+Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition ($desktopCode + "`n" + $backgroundCode)
 
 try { [void][AilaDesktop]::SetProcessDpiAwarenessContext([IntPtr](-4)) } catch {}
 
@@ -290,11 +341,74 @@ function Apps {
         Sort-Object Name,AppID -Unique | Select-Object -First 300 Name,AppID)
 }
 
+function CheckInputs($window) {
+    $current = Walk $window ''
+    if ($current | Where-Object { $_.sensitive -or ($_.kind -in @('Edit','Document') -and $_.name -match 'password|passwd|passcode|verification|security code|card (number|code)|\b(pin|otp|cvv|cvc)\b|密码|口令|验证码|校验码|卡号|安全码|动态码|银行账户') }) { throw 'changed' }
+}
+
+function SameControl($window, $expected) {
+    $element = Walk $window $expected.id
+    $now = Details $element
+    if (-not $now -or $now.sensitive -or -not $now.enabled -or -not $now.visible -or
+        $now.name -cne $expected.name -or $now.kind -cne $expected.kind -or
+        ($now.rect -join ',') -ne ($expected.rect -join ',')) { throw 'changed' }
+    return @{ element = $element; detail = $now }
+}
+
+function PointAtControl($window, $detail) {
+    $x = $detail.rect[0] + [int][Math]::Floor(($detail.rect[2] - $detail.rect[0]) / 2)
+    $y = $detail.rect[3] - 2
+    [AilaDesktop]::ShowPointer($window, $x, $y)
+}
+
+function TargetTookFocus($prior, $pidOfTarget) {
+    $foreground = [AilaDesktop]::GetForegroundWindow()
+    if ($foreground -eq $prior -or $foreground -eq [IntPtr]::Zero) { return $false }
+    $owner = [uint32]0
+    [void][AilaDesktop]::GetWindowThreadProcessId($foreground, [ref]$owner)
+    return $owner -eq $pidOfTarget
+}
+
+function FillForm($r, $window) {
+    $verified = 0
+    try {
+        foreach ($field in $r.fields) {
+            if (-not [AilaDesktop]::CanAct) { throw 'stopped' }
+            [void](SameWindow $r.window)
+            if (-not [AilaDesktop]::IsWindowEnabled($window)) { throw 'changed' }
+            CheckInputs $window
+            $target = SameControl $window $field.element
+            if ($target.detail.kind -notin @('Edit','Document') -or
+                $target.detail.patterns -notcontains 'ValuePatternIdentifiers.Pattern') {
+                return @{ verified = $verified; status = 'readonly' }
+            }
+            PointAtControl $window $target.detail
+            [void](SameWindow $r.window)
+            if (-not [AilaDesktop]::CanAct) { throw 'stopped' }
+            if (-not [AilaDesktop]::IsWindowEnabled($window)) { throw 'changed' }
+            $prior = [AilaDesktop]::GetForegroundWindow()
+            try {
+                $status = [AilaUi.AilaBackground]::Fill($window, $target.detail.id, [string]$field.text)
+                if ($status -eq 'done') { $verified++ }
+            } finally {
+                if (-not [AilaDesktop]::CanAct) { throw 'stopped' }
+                if (TargetTookFocus $prior $r.window.pid) { throw 'focused' }
+            }
+            [void](SameWindow $r.window)
+            if ($status -ne 'done') { return @{ verified = $verified; status = $status } }
+        }
+        return @{ verified = $verified; status = 'done' }
+    } catch {
+        $status = if ([AilaDesktop]::Stopped -or $_.Exception.Message -eq 'stopped') { 'stopped' }
+                  elseif ($_.Exception.Message -eq 'focused') { 'focused' } else { 'changed' }
+        return @{ verified = $verified; status = $status }
+    }
+}
+
 function Act($r, $window) {
     if (-not [AilaDesktop]::CanAct) { throw 'stopped' }
     [void](SameWindow $r.window)
-    $current = Walk $window ''
-    if ($current | Where-Object { $_.sensitive -or ($_.kind -in @('Edit','Document') -and $_.name -match 'password|passcode|verification|\b(pin|otp|cvv|cvc)\b|密码|口令|验证码|卡号') }) { throw 'changed' }
+    CheckInputs $window
     if ($r.mode -eq 'key') {
         if (-not [AilaDesktop]::Focus($window)) { throw 'changed' }
         [void](SameWindow $r.window)
@@ -313,25 +427,20 @@ function Act($r, $window) {
         if (-not [AilaDesktop]::Click($window,[int]$r.x,[int]$r.y)) { throw 'changed' }
         return
     }
-    $element = Walk $window $r.element.id
-    $now = Details $element
-    if (-not $now -or $now.sensitive -or -not $now.enabled -or -not $now.visible -or
-        $now.name -cne $r.element.name -or $now.kind -cne $r.element.kind -or
-        ($now.rect -join ',') -ne ($r.element.rect -join ',')) { throw 'changed' }
+    $target = SameControl $window $r.element
+    $element = $target.element
+    $now = $target.detail
     [void](SameWindow $r.window)
     if (-not [AilaDesktop]::CanAct) { throw 'stopped' }
+    PointAtControl $window $now
     switch ($r.mode) {
         'click' {
-            if ($now.patterns -contains 'InvokePatternIdentifiers.Pattern') {
-                $element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-            } elseif ($now.patterns -contains 'TogglePatternIdentifiers.Pattern') {
-                $element.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
-            } elseif ($now.patterns -contains 'SelectionItemPatternIdentifiers.Pattern') {
-                $element.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
-            } elseif ($now.patterns -contains 'ExpandCollapsePatternIdentifiers.Pattern') {
-                $pattern = $element.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
-                if ($pattern.Current.ExpandCollapseState -eq 'Expanded') { $pattern.Collapse() } else { $pattern.Expand() }
+            $pattern = @('Invoke', 'Toggle', 'SelectionItem', 'ExpandCollapse') |
+                Where-Object { $now.patterns -contains ("${_}PatternIdentifiers.Pattern") } | Select-Object -First 1
+            if ($pattern) {
+                [AilaUi.AilaBackground]::Click($window, $now.id, $pattern)
             } else {
+                if (-not $r.foreground) { throw 'changed' }
                 if (-not [AilaDesktop]::Focus($window)) { throw 'changed' }
                 [void](SameWindow $r.window)
                 $point = New-Object Windows.Point
@@ -343,6 +452,7 @@ function Act($r, $window) {
         }
         'type' {
             $hasValue = $now.patterns -contains 'ValuePatternIdentifiers.Pattern'
+            if (-not ($hasValue -or $r.foreground -or $r.submit)) { throw 'changed' }
             if ($r.submit -or -not $hasValue) {
                 if (-not [AilaDesktop]::Focus($window)) { throw 'changed' }
                 [void](SameWindow $r.window)
@@ -352,16 +462,12 @@ function Act($r, $window) {
             }
             if (-not [AilaDesktop]::CanAct) { throw 'stopped' }
             if ($hasValue) {
-                $value = $element.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
-                if ($value.Current.IsReadOnly) { throw 'changed' }
-                $value.SetValue([string]$r.text)
+                if ([AilaUi.AilaBackground]::Fill($window, $now.id, [string]$r.text) -ne 'done') { throw 'changed' }
             } elseif (-not [AilaDesktop]::Text($window,[string]$r.text)) { throw 'changed' }
             if ($r.submit -and -not [AilaDesktop]::Press($window,13,$false)) { throw 'changed' }
         }
         'scroll' {
-            $pattern = $element.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
-            $amount = if ($r.direction -eq 'up') { 'SmallDecrement' } else { 'SmallIncrement' }
-            $pattern.Scroll('NoAmount', $amount)
+            [AilaUi.AilaBackground]::ScrollVertical($window, $now.id, $r.direction -eq 'up')
         }
         default { throw 'changed' }
     }
@@ -375,12 +481,23 @@ function Request($r) {
         'at' { return WindowInfo ([AilaDesktop]::At([int]$r.x,[int]$r.y)) }
         'apps' { return ,(Apps) }
         'pause' { [AilaDesktop]::Pause(); return $null }
-        'watch' { if (-not [AilaDesktop]::Watch([string]$r.notice)) { throw 'stopped' }; return $null }
+        'watch' { if (-not [AilaDesktop]::Watch([string]$r.notice, [bool]$r.background)) { throw 'stopped' }; return $null }
         'status' { return $null }
         'read' { [void](SameWindow $r.window); return ,(Walk ([IntPtr]([long]$r.window.hwnd)) '') }
         'shot' { return Shot (SameWindow $r.window) }
         'screen_shot' { return ScreenShot }
-        'act' { [void](SameWindow $r.window); Act $r ([IntPtr]([long]$r.window.hwnd)); return $null }
+        'act' {
+            [void](SameWindow $r.window)
+            $window = [IntPtr]([long]$r.window.hwnd)
+            $prior = [AilaDesktop]::GetForegroundWindow()
+            try { Act $r $window }
+            finally {
+                if ($r.mode -in @('click', 'type', 'scroll') -and -not ($r.foreground -or $r.submit) -and
+                    (TargetTookFocus $prior $r.window.pid)) { throw 'focused' }
+            }
+            return $null
+        }
+        'fill_form' { return FillForm $r ([IntPtr]([long]$r.window.hwnd)) }
         'launch' {
             $registered = @((Apps) | Where-Object { $_.AppID -ceq $r.app.AppID -and $_.Name -ceq $r.app.Name })
             if ($registered.Length -ne 1 -or -not [AilaDesktop]::CanAct) { throw 'changed' }
@@ -396,6 +513,10 @@ function Request($r) {
 
 while ($null -ne ($line = [Console]::ReadLine())) {
     try { $data = Request ($line | ConvertFrom-Json); $reply = @{ ok = $true; data = $data } }
-    catch { $reply = @{ ok = $false; reason = if ([AilaDesktop]::Stopped -or $_.Exception.Message -eq 'stopped') { 'stopped' } else { 'changed' } } }
+    catch {
+        $reason = if ([AilaDesktop]::Stopped -or $_.Exception.Message -eq 'stopped') { 'stopped' }
+                  elseif ($_.Exception.Message -eq 'focused') { 'focused' } else { 'changed' }
+        $reply = @{ ok = $false; reason = $reason }
+    }
     [Console]::WriteLine((ConvertTo-Json -InputObject $reply -Compress -Depth 10))
 }

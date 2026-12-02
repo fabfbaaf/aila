@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 SCRIPT = Path(__file__).with_name("windows.ps1")
+BACKGROUND_FOCUS_CHANGED = "目标应用切到了前台，后台操作已暂停。"
 
 
 class DesktopUnavailable(Exception):
@@ -61,6 +62,8 @@ class WindowsDesktop:
         if not reply.get("ok"):
             if reply.get("reason") == "stopped":
                 return {"stopped": True}
+            if reply.get("reason") == "focused":
+                raise DesktopUnavailable(BACKGROUND_FOCUS_CHANGED)
             raise DesktopUnavailable("目标窗口或控件变了，没能执行。重新查看窗口再试。")
         return reply.get("data")
 

@@ -13,7 +13,7 @@ from typing import Any
 
 from ..screen.detect import redact
 from .images import Point, Rect, Screenshot, mark_points, render
-from .windows import DesktopUnavailable, WindowsDesktop
+from .windows import BACKGROUND_FOCUS_CHANGED, DesktopUnavailable, WindowsDesktop
 
 PROTECTED = re.compile(
     r"password|passwd|credential|keepass|1password|bitwarden|lastpass|dashlane|roboform|proton pass|"
@@ -34,8 +34,15 @@ ACTIONABLE = {"Button", "Hyperlink", "MenuItem", "CheckBox", "ComboBox", "Edit",
               "ListItem", "TabItem", "TreeItem", "Slider", "ScrollBar", "Spinner"}
 ACTIONS = {"click": "点击", "type": "输入文字", "key": "按键", "scroll": "滚动", "open": "打开应用"}
 ACTIONS.update(click_at="点击截图坐标", drag="按截图坐标拖动")
+ACTIONS["fill_form"] = "批量填写表单"
 STOPPED = "电脑操作已停下，这一轮不会再操作。"
 NOTICE = "艾拉在操作电脑，按 Esc 或者动一下鼠标停下"
+BACKGROUND_NOTICE = "艾拉在后台操作，按 Esc 停下"
+VALUE_PATTERN = "ValuePatternIdentifiers.Pattern"
+CLICK_PATTERNS = frozenset(f"{name}PatternIdentifiers.Pattern" for name in
+                           ("Invoke", "Toggle", "SelectionItem", "ExpandCollapse"))
+FOREGROUND_REQUIRED = "这个控件需要前台键鼠操作。艾拉没有接管鼠标。"
+MAX_FORM_FIELDS = 12
 LIMIT = 80
 
 
@@ -157,8 +164,16 @@ class Action:
     element: dict[str, Any] | None = None
     app: dict[str, str] | None = None
     points: tuple[Point, ...] = ()
+    fields: tuple["Action", ...] = ()
+
+    def background(self) -> bool:
+        return self.mode in ("fill_form", "scroll") or (
+            self.mode in ("click", "type") and not self.options.get("foreground") and not self.options.get("submit")
+        )
 
     def allows_window_grant(self) -> bool:
+        if self.mode == "fill_form" or self.options.get("foreground"):
+            return False
         if self.mode == "key":
             return self.options["key"] in (33, 34, 35, 36, 37, 38, 39, 40) and not self.options["control"]
         return bool(self.element and self.element.get("kind") != "OCR" and not RISKY.search(self.element.get("name", ""))
@@ -174,6 +189,11 @@ class Action:
             lines.append(f"控件：{safe_label(self.element.get('name')) or self.element['kind']}")
         if self.mode == "type":
             lines.append(f"{"输入并提交" if self.options['submit'] else "输入"}：{self.options['text']}")
+        if self.mode == "fill_form":
+            lines.extend(f"{safe_label(field.element['name']) or '输入框'}：{field.options['text']}"
+                         for field in self.fields if field.element)
+        if not self.background():
+            lines.append("这一步会使用前台键鼠。")
         if self.mode == "key":
             lines.append(f"按键：{self.options['keys']}")
         if self.mode == "scroll":
@@ -199,12 +219,20 @@ class DesktopTurn:
         self.prepared: tuple[Action, dict[str, Any]] | None = None
         self.stopped = False
         self.armed = False
+        self.background = False
         self.own_input = False
+        self.stop_message = STOPPED
 
     async def call(self, op: str, **kwargs: Any) -> Any:
         if self.stopped:
             raise DesktopUnavailable(STOPPED)
-        result = await self.backend.call(op, **kwargs)
+        try:
+            result = await self.backend.call(op, **kwargs)
+        except DesktopUnavailable as err:
+            if str(err) == BACKGROUND_FOCUS_CHANGED:
+                self.stop_message = BACKGROUND_FOCUS_CHANGED
+                self.stopped = True
+            raise
         if result == {"stopped": True}:
             self.stopped = True
             raise DesktopUnavailable(STOPPED)
@@ -265,6 +293,7 @@ class DesktopTurn:
         from ..tools import UNTRUSTED_NOTE
 
         rows = [f"[{n}] {item['kind']} 「{safe_label(item.get('name'))}」 {tuple(item['rect'])}"
+                f"{'（可后台填写）' if VALUE_PATTERN in item.get('patterns', ()) and item['visible'] and item['enabled'] else ''}"
                 f"{'' if item['visible'] and item['enabled'] else '（不可操作）'}"
                 for n, item in enumerate(items, 1)]
         return f"窗口：{safe_label(window['title'])}\n{UNTRUSTED_NOTE}\n" + ("\n".join(rows) or "没有可识别的控件。")
@@ -366,6 +395,15 @@ class DesktopTurn:
         if mode == "key":
             key, control = keyboard(args.get("keys"))
             return Action(mode, {"key": key, "control": control, "keys": args.get("keys")}, window)
+        if mode == "fill_form":
+            entries = args.get("fields")
+            if (not isinstance(entries, list) or not 1 <= len(entries) <= MAX_FORM_FIELDS
+                    or any(not isinstance(field, dict) or set(field) != {"id", "text"} for field in entries)):
+                raise DesktopUnavailable("一次填 1 到 12 个普通字段，每项要有控件编号和文字。")
+            fields = tuple(self.window_action("type", field, window) for field in entries)
+            if len({field["id"] for field in entries}) != len(entries):
+                raise DesktopUnavailable("同一个控件只能填一次。")
+            return Action(mode, {}, window, fields=fields)
         ref = args.get("id")
         if type(ref) is not int or not 1 <= ref <= len(self.items):
             raise DesktopUnavailable("这个控件编号不存在，重新查看窗口。")
@@ -378,18 +416,27 @@ class DesktopTurn:
             if (element["kind"] not in ("Edit", "Document") or not isinstance(value, str) or not 0 < len(value) <= 2000
                 or any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF for c in value) or SENSITIVE_VALUE.fullmatch(value.strip())):
                 raise DesktopUnavailable("只能向普通编辑框输入文字，密码、卡号和验证码要自己填。")
-            options = {"text": value, "submit": args.get("submit") is True}
+            foreground = args.get("foreground") is True
+            submit = args.get("submit") is True
+            if not (foreground or submit or VALUE_PATTERN in element.get("patterns", ())):
+                raise DesktopUnavailable(FOREGROUND_REQUIRED)
+            options = {"text": value, "submit": submit, "foreground": foreground}
         if mode == "scroll":
             if args.get("direction") not in ("up", "down") or "ScrollPatternIdentifiers.Pattern" not in element.get("patterns", []):
                 raise DesktopUnavailable("请选择能滚动的控件，给出 up 或 down。")
             options = {"direction": args["direction"]}
-        if mode == "click" and element["kind"] != "OCR" and element["kind"] not in ACTIONABLE:
-            raise DesktopUnavailable("这个元素没有可点的控件。")
+        if mode == "click":
+            if element["kind"] != "OCR" and element["kind"] not in ACTIONABLE:
+                raise DesktopUnavailable("这个元素没有可点的控件。")
+            foreground = args.get("foreground") is True
+            if not foreground and not CLICK_PATTERNS.intersection(element.get("patterns", ())):
+                raise DesktopUnavailable(FOREGROUND_REQUIRED)
+            options["foreground"] = foreground
         return Action(mode, options, window, element)
 
     def needs_confirmation(self, mode: str, args: dict[str, Any]) -> bool:
         window = self.window
-        if mode in ("open", "click_at", "drag") or window is None or self.granted != window_identity(window) or not self.armed:
+        if mode in ("open", "click_at", "drag", "fill_form") or window is None or self.granted != window_identity(window) or not self.armed:
             return True
         try:
             return not self.window_action(mode, args, window).allows_window_grant()
@@ -409,6 +456,8 @@ class DesktopTurn:
             if contains_sensitive_input(current):
                 raise DesktopUnavailable("这个窗口含有敏感输入框，需要你自己操作。")
             if action.element is not None and action.element["kind"] != "OCR" and action.element not in current:
+                raise DesktopUnavailable("控件已变，重新查看窗口。")
+            if any(field.element not in current for field in action.fields):
                 raise DesktopUnavailable("控件已变，重新查看窗口。")
             shot = image_bytes(await self.call("shot", window=action.window))
             if action.element is not None and action.element["kind"] == "OCR":
@@ -440,6 +489,8 @@ class DesktopTurn:
         if action is None:
             if mode in ("click_at", "drag"):
                 raise DesktopUnavailable("坐标操作必须先生成确认截图。")
+            if mode == "fill_form":
+                raise DesktopUnavailable("批量填写前需要确认字段和值。")
             action = await self.action(mode, args)
         self.frame = None
         if not self.own_input:
@@ -447,13 +498,17 @@ class DesktopTurn:
                 raise DesktopUnavailable("另一轮对话正在操作电脑。")
             await _INPUT.acquire()
             self.own_input = True
-        if not self.armed:
-            await self.call("watch", notice=NOTICE)
+        background = action.background()
+        if not self.armed or self.background != background:
+            await self.call("watch", notice=BACKGROUND_NOTICE if background else NOTICE, background=background)
             self.armed = True
+            self.background = background
         record = {"at": datetime.now().astimezone().isoformat(timespec="seconds"), "action": ACTIONS[mode],
                   "app": safe_label((action.app or {}).get("Name") if action.app else (action.window or {}).get("process")),
                   "window": safe_label((action.window or {}).get("title")),
                   "element": safe_label(" → ".join(str(point) for point in action.points) or (action.element or {}).get("name"))}
+        if action.fields:
+            record["element"] = safe_label("、".join(safe_label(field.element["name"]) for field in action.fields if field.element))
         audit.parent.mkdir(parents=True, exist_ok=True)
         with audit.open("a", encoding="utf-8") as log:
             log.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -464,6 +519,8 @@ class DesktopTurn:
             await asyncio.sleep(0.65)
             return await self.list_windows()
         assert action.window is not None
+        if mode == "fill_form":
+            return await self.fill_form(action)
         payload = action.options.copy()
         if action.element and action.element["kind"] == "OCR":
             shot = image_bytes(await self.call("shot", window=action.window))
@@ -484,6 +541,31 @@ class DesktopTurn:
         if window_identity(updated) != window_identity(action.window):
             self.granted = None
         return await self.snapshot(updated)
+
+    async def fill_form(self, action: Action) -> str:
+        fields = [{"element": field.element, "text": field.options["text"]} for field in action.fields]
+        result = await self.call("fill_form", window=action.window, fields=fields)
+        count = result["verified"]
+        status = result["status"]
+        progress = f"已填并核对 {count}/{len(fields)} 个字段。"
+        self.granted = None
+        self.window, self.items = None, []
+        if status == "stopped":
+            self.stopped = True
+            self.stop_message = f"{progress}\n{STOPPED}"
+            return self.stop_message
+        if status == "done":
+            return f"{progress}\n表单还没提交。"
+        if status == "focused":
+            self.stopped = True
+            self.stop_message = f"{progress}\n{BACKGROUND_FOCUS_CHANGED}"
+            return self.stop_message
+        reason = {
+            "changed": "表单或控件变了，重新查看窗口再继续。",
+            "readonly": "这个字段不能在后台写入，已暂停。",
+            "mismatch": "写入后无法核对这个字段，先查看当前值。",
+        }[status]
+        return f"{progress}\n第 {count + 1} 个字段：{reason}"
 
 
 TURN: ContextVar[DesktopTurn | None] = ContextVar("aila_desktop_turn", default=None)
