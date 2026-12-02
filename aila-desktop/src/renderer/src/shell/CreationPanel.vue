@@ -18,6 +18,7 @@ const selected = ref('')
 const goal = ref('')
 const material = ref('')
 const frame = ref<'landscape' | 'portrait'>('landscape')
+const narrated = ref(true)
 const research = ref(false)
 const imageAvailable = ref(false)
 const illustrate = ref(false)
@@ -45,6 +46,7 @@ let offReady: (() => void) | undefined
 
 const item = computed(() => items.value.find((entry) => entry.id === selected.value))
 const video = computed(() => props.kind === 'video')
+const useImages = computed(() => narrated.value && illustrate.value && imageAvailable.value)
 const draft = computed(() => item.value?.draft)
 const assets = computed(() => [...(item.value?.brief.assets ?? []), ...(item.value?.generated ?? [])])
 const pending = computed(() => item.value?.brief.illustrate && draft.value && 'scenes' in draft.value
@@ -159,8 +161,8 @@ function start(): void {
   void run(() => source.start({
     kind: props.kind, engine: engineOf(pick.value), model: pick.value.value,
     goal: goal.value.trim(), material: material.value.trim(), frame: frame.value,
-    ...(video.value ? { narrated: true, research: research.value, target_seconds: seconds.value, assets: images.value,
-      illustrate: illustrate.value && imageAvailable.value, style_hint: styleHint.value.trim() } : {})
+    ...(video.value && narrated.value ? { narrated: true, research: research.value, target_seconds: seconds.value,
+      assets: images.value, illustrate: useImages.value, style_hint: styleHint.value.trim() } : {})
   }))
 }
 
@@ -281,7 +283,7 @@ onBeforeUnmount(() => {
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <form v-if="!item" class="form" @submit.prevent="start">
           <h2>{{ video ? t('做视频') : t('做方案和 PPT') }}</h2>
-          <p class="muted">{{ video ? t('用主题或讲稿生成分镜，审稿后导出带旁白和字幕的视频。') : t('审过方案和幻灯片大纲后，导出 Word 和可编辑的 PPT。') }}</p>
+          <p class="muted">{{ video ? t('用主题或讲稿生成分镜，审稿后导出视频。') : t('审过方案和幻灯片大纲后，导出 Word 和可编辑的 PPT。') }}</p>
           <label>
             {{ video ? t('想拍什么？') : t('要解决什么问题？') }}
             <textarea v-model="goal" required maxlength="4000" rows="4"
@@ -298,7 +300,14 @@ onBeforeUnmount(() => {
               <option value="portrait">{{ t('竖屏 9:16') }}</option>
             </select>
           </label>
-          <div v-if="video" class="video-options">
+          <label v-if="video">
+            {{ t('制作方式') }}
+            <select v-model="narrated">
+              <option :value="true">{{ t('旁白视频') }}</option>
+              <option :value="false">{{ t('纯图文视频') }}</option>
+            </select>
+          </label>
+          <div v-if="video && narrated" class="video-options">
             <label>
               {{ t('目标时长（秒）') }}
               <input v-model.number="seconds" type="number" min="15" max="180" step="1" required />
@@ -338,7 +347,7 @@ onBeforeUnmount(() => {
             <small v-if="!ready && groups.length" class="muted">{{ t('先选一个可用的模型。') }}</small>
           </div>
           <button type="submit" class="primary" :disabled="busy || uploading || !ready || !goal.trim()">
-            {{ video ? (illustrate && imageAvailable ? t('开始分析主题') : t('写分镜')) : t('写方案草稿') }}
+            {{ video ? (useImages ? t('开始分析主题') : t('写分镜')) : t('写方案草稿') }}
           </button>
         </form>
 
