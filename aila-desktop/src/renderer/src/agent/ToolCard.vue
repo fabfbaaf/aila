@@ -29,9 +29,12 @@ const isCommand = computed(() => props.item.name === 'run_command')
 const isExplore = computed(() => props.item.name === 'explore' || props.item.name === 'delegate')
 const asking = computed(() => !!props.item.confirm && !props.item.confirm.result && props.item.status === 'asking')
 
-/** 默认展开：改文件（看 diff，收起代码时不展开）、命令（看输出）、出错、待办、助手的报告；读文件、搜索这些只看一行 */
+/** 收起代码时（默认）：每一步只一行（改了哪个文件、跑了什么命令、派助手查什么），点开才看代码和输出；出错的照样展开。
+ * 展开代码时：改文件（diff）、命令（输出）、待办、助手的报告都展开；读文件、搜索这些只看一行 */
 const open = computed(
-  () => manual.value ?? ((isEdit.value && !props.foldCode) || isCommand.value || isExplore.value || failed.value || props.item.name === 'todo_write')
+  () => manual.value ?? (props.foldCode
+    ? failed.value
+    : (isEdit.value || isCommand.value || isExplore.value || failed.value || props.item.name === 'todo_write'))
 )
 // 顶上换了「收起 / 展开代码」：之前单独点开、收起过的卡片也跟着变
 watch(() => props.foldCode, () => { manual.value = null })

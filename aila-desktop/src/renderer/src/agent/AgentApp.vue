@@ -13,7 +13,9 @@ import { MAX_COLLABORATORS, agentModes, MODE_HINTS as MODE_HINTS_RAW, MODE_LABEL
 const MODE_LABELS = localized(MODE_LABELS_RAW)
 const MODE_HINTS = localized(MODE_HINTS_RAW)
 import { commandMenu, pickOnEnter, SOURCE_LABEL, type MenuItem } from './commands'
-import { Transcript, endStats, endText, engineUsageLine, type EndItem, type ToolItem, type UndoPreview } from './fold'
+import { Transcript, endStats, endText, engineUsageLine, summaryText, type EndItem, type ToolItem, type UndoPreview } from './fold'
+import FileChanges from './FileChanges.vue'
+import { workingLine, workingModels } from './working'
 import { renderMarkdown } from './markdown'
 import { newTaskDraft, newTaskRequest } from '../shell/intents'
 import { createAgentSource, type ProjectChoice } from './source'
@@ -1223,6 +1225,26 @@ function scrollToBottom(): void {
 
 const endMark: Record<string, string> = { done: '✓', error: '✗' }
 
+/** 打开的任务里这会儿还在跑的助手（列表 15 秒才刷新，打开的任务要马上看到）：模型做完才知道，跑着的先记空串 */
+const liveHelpers = computed(() =>
+  t.value.items.filter((i): i is ToolItem => i.kind === 'tool' && (i.name === 'explore' || i.name === 'delegate') && i.status === 'running')
+    .map((i) => i.sub?.model ?? '')
+)
+/** 打开的任务是本机 Agent 做的：它这会儿用的模型，比如 Gemini 4 Hydrogen。下拉的选项要等它空下来才读得到，
+ * 做着的时候用这一轮开始时记下的模型编号（task_model 事件），在模型列表里换成名字 */
+const engineModelName = computed(() => {
+  const o = engineOptions.value.find((option) => option.category === 'model')
+  if (o) return o.choices.find((c) => c.value === o.current)?.name ?? o.current
+  const id = t.value.engineModel
+  return id && current.value?.engine ? modelName(modelGroups.value, { engine: current.value.engine, value: id }, id) : ''
+})
+/** 任务下面那一行：哪几个模型在做（working.ts）；没在做的是空串。打开的本机 Agent 任务带上它用的模型 */
+function workingOf(s: AgentSessionSummary): string {
+  const open = s.id === current.value?.id
+  const named = open && s.engine && engineModelName.value ? { ...s, model: `${s.model || s.engine} · ${engineModelName.value}` } : s
+  return workingLine(workingModels(named, sessions.value, open ? liveHelpers.value : []))
+}
+
 // 换了界面语言：服务端拼好的文字（工具进度、上下文账本、本机 Agent 的提示）按新语言重新取一遍
 watch(lang, () => {
   void refreshList()
@@ -1335,6 +1357,7 @@ onBeforeUnmount(() => {
                 <span v-if="s.waiting" class="meta-wait">{{ WAITING[s.waiting] }}</span>
                 <span v-if="conflicts[s.id]" class="meta-conflict" :title="conflictTip(conflicts[s.id])">{{ tr('可能冲突') }}</span>
               </div>
+              <div v-if="workingOf(s)" class="working-models" :title="tr('这会儿在做这个任务的模型')">{{ workingOf(s) }}</div>
               <button class="more" :title="tr('任务选项')" :aria-label="tr('任务选项')"
                 :aria-expanded="menuFor === s.id" @click.stop="toggleMenu(s.id)"><Icon name="more" :size="16" :stroke="2.4" /></button>
               <div v-if="menuFor === s.id" class="menu-pop" role="menu" @click.stop>
@@ -1397,7 +1420,7 @@ onBeforeUnmount(() => {
           <button :class="{ on: view === 'trace' }" :title="tr('按时间看每一步花了多久')" @click="view = 'trace'">{{ tr('轨迹') }}</button>
         </div>
         <button v-if="view === 'chat'" type="button" class="fold-toggle" :aria-pressed="foldCode"
-          :title="foldCode ? tr('改文件的卡片只显示一行，点卡片能单独看') : tr('改文件的卡片都展开 diff')" @click="foldCode = !foldCode">
+          :title="foldCode ? tr('每一步只显示一行（改了哪个文件、跑了什么命令），点开才看代码和输出') : tr('改文件的 diff、命令的输出都展开')" @click="foldCode = !foldCode">
           {{ foldCode ? tr('展开代码') : tr('收起代码') }}
         </button>
         <div v-if="current.gemini_url && source.linkGemini" class="head-actions">
@@ -1482,10 +1505,12 @@ onBeforeUnmount(() => {
             </div>
             <div v-else-if="item.kind === 'end'" class="end" :class="item.reason">
               <span>{{ endMark[item.reason] ?? '■' }} {{ endText(item) }}</span>
-              <span class="stats">{{ endStats(item) }}</span>
+              <span class="did">{{ summaryText(item.summary) }}</span>
               <button v-if="undoTarget?.key === item.key" class="ghost undo-button" :disabled="undoBusy" @click="previewUndo(item)">
                 {{ undoBusy ? tr('正在撤销…') : tr('撤销这一轮') }}
               </button>
+              <FileChanges v-if="item.summary.files.length" :files="item.summary.files" />
+              <span class="stats">{{ endStats(item) }}</span>
             </div>
             <UndoResult v-else-if="item.kind === 'undo'" :result="item.result" />
             <div v-else-if="item.kind === 'handoff'" class="note handoff">
@@ -1493,7 +1518,7 @@ onBeforeUnmount(() => {
             </div>
             <div v-else class="note">{{ item.text }}</div>
           </template>
-          <div v-if="running && !pending" class="working"><i></i><i></i><i></i>{{ tr('她在做……') }}<span>{{ tr('Esc 打断') }}</span></div>
+          <div v-if="running && !pending" class="working"><i></i><i></i><i></i>{{ current && workingOf(current) ? workingOf(current) + '……' : tr('她在做……') }}<span>{{ tr('Esc 打断') }}</span></div>
         </div>
         <div v-else class="hello big">
           <div class="hello-mark" aria-hidden="true">&gt;_</div>
@@ -2699,9 +2724,25 @@ code {
 }
 
 .end .stats {
+  flex-basis: 100%;
   color: var(--dim);
   font-family: var(--ui-mono);
   font-size: 11.5px;
+}
+
+/* 这一轮做了什么：代码算的，跟在「做完了」后面 */
+.end .did {
+  color: var(--ui-text);
+}
+
+/* 任务列表里每个任务下面：哪几个模型在做 */
+.working-models {
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--ui-accent);
+  font-size: 11.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .undo-button {

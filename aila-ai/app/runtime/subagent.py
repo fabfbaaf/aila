@@ -87,6 +87,18 @@ class Explorer:
         if not task:
             return Outcome("task 是空的：写清楚要查什么。", ok=False)
         model = self.model_factory()
+        entry = {"model": model.name, "task": task[:80]}
+        RUNNING.setdefault(self.parent.id, []).append(entry)
+        try:
+            return await self._run(task, model)
+        finally:
+            helpers = RUNNING.get(self.parent.id, [])
+            if entry in helpers:
+                helpers.remove(entry)
+            if not helpers:
+                RUNNING.pop(self.parent.id, None)
+
+    async def _run(self, task: str, model: CoderModel) -> Outcome:
         session = SessionStore(self.root, prices=self.parent.prices).create(
             self.parent.cwd, "read_only", model.name, self.parent.context, {"parent": self.parent.id}
         )
@@ -98,6 +110,15 @@ class Explorer:
         async for _ in agent.turn(task):
             pass
         return _report(session, model.name)
+
+
+# 这会儿在跑的助手：主任务编号 → [{model, task}]。任务列表里显示「哪几个模型在做」（routes/agent.py）；
+# 只在内存里，助手做完就删，服务重启就清空（那时也没有助手在跑了）
+RUNNING: dict[str, list[dict[str, str]]] = {}
+
+
+def running_helpers(sid: str) -> list[dict[str, str]]:
+    return [dict(h) for h in RUNNING.get(sid, [])]
 
 
 def _status(args: dict[str, Any]) -> str:

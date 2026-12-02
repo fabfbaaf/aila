@@ -56,6 +56,8 @@ export interface AgentSessionSummary {
   /** 在等你什么（「等你」收件箱）：confirm 有个操作等你同意；plan 计划等你决定；paused 计划停下了 */
   waiting?: 'confirm' | 'plan' | 'paused' | null
   running?: boolean
+  /** 这会儿在跑的助手（explore）和它们用的模型：任务列表里显示「哪几个模型在做」 */
+  helpers?: { model: string; task: string }[]
   shell?: string
   /** 在新分支上做时的分支名（放弃了或者不在分支上是 null） */
   branch?: string | null
