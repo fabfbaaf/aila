@@ -54,7 +54,7 @@ from .extension_extras import (
 )
 
 # 艾拉自己的版本：扩展在说明书里写「aila」: ">=0.1" 要求最低版本
-AILA_VERSION = "0.1.0"
+AILA_VERSION = "1.0.0"
 MANIFEST = "aila-extension.json"
 STATE = "state.json"
 STAGING = ".staging"

@@ -295,7 +295,7 @@
 
 ## 19. 安装包（2026-11-18 新加的）
 
-在一台**没装过 Python、Node 的** Windows 上（新建一个本地用户，或者虚拟机）测。安装包是 `aila-desktop\dist\installer\艾拉 Setup 0.1.0.exe`，打法见 aila-desktop/README.md「打包」。
+在一台**没装过 Python、Node 的** Windows 上（新建一个本地用户，或者虚拟机）测。到 `aila-desktop\dist\installer` 找当前版本的安装包，打法见 aila-desktop/README.md「打包」。
 
 | # | 做什么 | 期望 / 记录 |
 |---|---|---|
