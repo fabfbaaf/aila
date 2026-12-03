@@ -49,6 +49,8 @@ def test_missing_lists_what_is_not_downloaded(tmp_path: Path) -> None:
     assert md.missing(tmp_path) == ["kws", "vad", "asr", "tts"]
     (tmp_path / "silero_vad.onnx").write_bytes(b"x")
     (tmp_path / "vits-melo-tts-zh_en").mkdir()
+    assert md.missing(tmp_path) == ["kws", "asr", "tts"]  # 空文件夹不算下载过
+    (tmp_path / "vits-melo-tts-zh_en" / "model.onnx").write_bytes(b"x")
     assert md.missing(tmp_path) == ["kws", "asr"]
 
 
@@ -94,3 +96,24 @@ def test_entry_routes_download_flag(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     monkeypatch.setattr(md, "run", boom)
     assert entry(["--download-models"]) == 1
     assert "下载失败：网断了" in capsys.readouterr().err
+
+
+def test_empty_model_folder_is_downloaded_again(tmp_path: Path) -> None:
+    """模型文件被挪走、只剩空文件夹：算缺，点下载要真的下，下好换掉那个空文件夹"""
+    tts = next(a for a in md.ASSETS if a.group == "tts")
+    (tmp_path / tts.target).mkdir()
+    (tmp_path / tts.target / "README.md").write_text("留下的说明")
+    assert not md.present(tmp_path / tts.target) and "tts" in md.missing(tmp_path)
+    assert md.find(tmp_path / "nothing", tmp_path, tts.target) == tmp_path / "nothing"  # 空的不当成在这里
+
+    client = FakeClient({tts.url.rsplit("/", 1)[1]: archive(tts.target)})
+    lines: list[str] = []
+    md.download(tts, tmp_path, client, lines.append)
+    assert client.asked and f"完成：{tts.target}" in lines
+    assert sorted(p.name for p in (tmp_path / tts.target).iterdir()) == ["model.onnx"]
+    assert "tts" not in md.missing(tmp_path)
+
+
+def test_empty_file_is_not_a_model(tmp_path: Path) -> None:
+    (tmp_path / "silero_vad.onnx").write_bytes(b"")
+    assert not md.present(tmp_path / "silero_vad.onnx") and "vad" in md.missing(tmp_path)

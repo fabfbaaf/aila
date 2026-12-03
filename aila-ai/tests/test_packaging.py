@@ -27,13 +27,17 @@ def test_bundled_models_count_as_present(tmp_path: Path) -> None:
     models, bundled = tmp_path / "models", tmp_path / "bundled"
     models.mkdir()
     (bundled / "vits-melo-tts-zh_en").mkdir(parents=True)
+    (bundled / "vits-melo-tts-zh_en" / "model.onnx").write_bytes(b"x")
     assert "tts" in missing(models) and "tts" not in missing(models, bundled)
     assert find(models, bundled, "vits-melo-tts-zh_en") == bundled
     (models / "vits-melo-tts-zh_en").mkdir()
+    assert find(models, bundled, "vits-melo-tts-zh_en") == bundled  # 下载的那个是空文件夹：还用带着的
+    (models / "vits-melo-tts-zh_en" / "model.onnx").write_bytes(b"x")
     assert find(models, bundled, "vits-melo-tts-zh_en") == models  # 下载的优先
     assert find(models, None, "kokoro-multi-lang-v1_1") == models
     said: list[str] = []
     tts = next(a for a in ASSETS if a.group == "tts")
+    (models / "vits-melo-tts-zh_en" / "model.onnx").unlink()
     (models / "vits-melo-tts-zh_en").rmdir()
     download(tts, models, client=None, say=said.append, bundled=bundled)  # 带着的不下载（client 都用不到）
     assert said == ["安装包里带着，跳过：vits-melo-tts-zh_en"]

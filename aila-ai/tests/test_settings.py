@@ -148,6 +148,20 @@ def test_engine_must_be_downloaded(env: Path, tmp_path: Path) -> None:
     assert res.status_code == 422 and "还没下载" in res.json()["detail"]
 
 
+def test_empty_model_folder_is_not_installed(env: Path, tmp_path: Path) -> None:
+    """模型文件被挪走、只剩空文件夹：设置页说没下载、不让选，「还缺的模型」里有它（以前只看文件夹在不在）"""
+    models = tmp_path / "models"
+    (models / "vits-melo-tts-zh_en").mkdir(parents=True)
+    deps.settings = replace(deps.settings, models_dir=models, bundled_models_dir=None)
+    voice = TestClient(app).get("/settings").json()["voice"]
+    assert next(e for e in voice["ttsEngines"] if e["id"] == "melo")["installed"] is False
+    assert "tts" in voice["modelsMissing"]
+    (models / "vits-melo-tts-zh_en" / "model.onnx").write_bytes(b"x")
+    voice = TestClient(app).get("/settings").json()["voice"]
+    assert next(e for e in voice["ttsEngines"] if e["id"] == "melo")["installed"] is True
+    assert "tts" not in voice["modelsMissing"]
+
+
 def test_envfile_update(tmp_path: Path) -> None:
     path = tmp_path / ".env"
     (tmp_path / ".env.example").write_text(EXAMPLE, encoding="utf-8")

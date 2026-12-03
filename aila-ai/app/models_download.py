@@ -3,10 +3,13 @@
 为什么放在 app/ 里：安装包里没有 Python 和 scripts/，桌面端用打包好的 aila-ai.exe --download-models
 来下载；开发时还是用 scripts/download_models.py，两边调同一个函数。
 
-已经下载过的会跳过；下到一半断了，临时文件在临时目录里，下次重新下。开着代理也能用（httpx 会读系统代理设置）。
+已经下载过的会跳过；下到一半断了，临时文件在临时目录里，下次重新下。
+「下载过」看模型文件在不在（present），不只看文件夹：只剩个空文件夹（文件被挪走、删了一半）时，
+设置页要说缺、点下载要真的去下，不然合成时才报「模型文件不全」，页面上又没有下载按钮。开着代理也能用（httpx 会读系统代理设置）。
 进度每行一条，格式固定（「进度 名字 已下 总共」，单位 MB），桌面端按行解析显示在设置页。
 """
 
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -55,16 +58,23 @@ OPTIONAL = [
 Say = Callable[[str], None]
 
 
+def present(path: Path) -> bool:
+    """模型真的在：单个文件不是空的；文件夹里有 .onnx 模型文件（只有空文件夹、文件被挪走的都不算）"""
+    if path.is_file():
+        return path.stat().st_size > 0
+    return path.is_dir() and any(path.glob("*.onnx"))
+
+
 def _say(line: str) -> None:
     print(line, flush=True)
 
 
 def download(asset: Asset, models_dir: Path, client, say: Say = _say, bundled: Path | None = None) -> None:
     dest = models_dir / asset.target
-    if dest.exists():
+    if present(dest):
         say(f"已存在，跳过：{asset.target}")
         return
-    if bundled is not None and (bundled / asset.target).exists():
+    if bundled is not None and present(bundled / asset.target):
         say(f"安装包里带着，跳过：{asset.target}")
         return
 
@@ -85,6 +95,10 @@ def download(asset: Asset, models_dir: Path, client, say: Say = _say, bundled: P
                         shown = mb
                         say(f"进度 {asset.target} {mb} {total // 1_000_000}")
 
+        if dest.is_dir():  # 留下的空文件夹（没有模型文件）：换成新下的
+            shutil.rmtree(dest)
+        elif dest.exists():
+            dest.unlink()
         if asset.is_archive:
             say(f"解压：{asset.target}")
             extract_dir = Path(tmp) / "x"
@@ -111,13 +125,13 @@ def download_embedder(models_dir: Path, say: Say = _say) -> None:
 def missing(models_dir: Path, bundled: Path | None = None) -> list[str]:
     """默认的语音模型里还没有的（按类别：kws、vad、asr、tts）。安装包里带着的（bundled，比如语音合成）不算缺"""
     return [a.group for a in ASSETS
-            if not (models_dir / a.target).exists() and not (bundled is not None and (bundled / a.target).exists())]
+            if not present(models_dir / a.target) and not (bundled is not None and present(bundled / a.target))]
 
 
 def find(models_dir: Path, bundled: Path | None, *names: str) -> Path:
     """这几个模型目录在哪个文件夹里：先看下载的（你可能换过新版），再看安装包里带的；都没有就当在下载的那个里"""
     for base in (models_dir, bundled):
-        if base is not None and any((base / n).exists() for n in names):
+        if base is not None and any(present(base / n) for n in names):
             return base
     return models_dir
 
