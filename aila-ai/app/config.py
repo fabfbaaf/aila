@@ -68,6 +68,12 @@ class Settings:
     image_reference: bool = False
     # 记忆笔记自己跟着记忆变（memory/notes.py 的 NotesKeeper）；跑记忆评测对比几种用法时关掉，免得笔记自己长回来
     memory_notes: bool = True
+    # 别处的语音服务（AILA_TTS_ENGINE 是 cloud / sovits 时用，voice/remote.py）：地址、密钥、模型、音色（sovits 是参考音频路径）、参考音频说的话
+    tts_base_url: str = ""
+    tts_api_key: str = ""
+    tts_model: str = ""
+    tts_voice: str = ""
+    tts_ref_text: str = ""
 
     @property
     def mock(self) -> bool:
@@ -123,4 +129,9 @@ def load_settings() -> Settings:
         bundled_models_dir=Path(os.environ["AILA_BUNDLED_MODELS_DIR"]) if os.getenv("AILA_BUNDLED_MODELS_DIR") else None,
         rerank_model_dir=os.getenv("AILA_RERANK_MODEL_DIR", "").strip(),
         memory_notes=os.getenv("AILA_MEMORY_NOTES", "on").strip().lower() not in ("off", "0", "false"),
+        tts_base_url=os.getenv("AILA_TTS_BASE_URL", "").strip(),
+        tts_api_key=os.getenv("AILA_TTS_API_KEY", "").strip(),
+        tts_model=os.getenv("AILA_TTS_MODEL", "").strip(),
+        tts_voice=os.getenv("AILA_TTS_VOICE", "").strip(),
+        tts_ref_text=os.getenv("AILA_TTS_REF_TEXT", "").strip(),
     )

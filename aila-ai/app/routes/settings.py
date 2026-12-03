@@ -17,6 +17,7 @@ from ..llm import ChatModel, classify_error
 from ..models_download import missing as missing_models
 from ..persona import PROFILE_MAX, STYLES, read_profile, save_profile
 from ..vision import VisionMode, model_can_see
+from ..voice.remote import service_url as tts_service_url
 
 router = APIRouter(prefix="/settings")
 
@@ -24,13 +25,17 @@ TTS_ENGINES = [
     {"id": "melo", "name": "MeloTTS（中英混读，反应快）", "dirs": ["vits-melo-tts-zh_en"]},
     {"id": "kokoro", "name": "Kokoro（音色多，慢一倍）", "dirs": ["kokoro-multi-lang-v1_1", "kokoro-int8-multi-lang-v1_1"]},
     {"id": "matcha", "name": "Matcha（最快，只会中文）", "dirs": ["matcha-icefall-zh-baker"]},
+    # 别处的语音服务（voice/remote.py）：不用下载模型，要填地址
+    {"id": "cloud", "name": "云端语音（OpenAI 兼容接口，能挑音色、克隆）", "dirs": [], "remote": True},
+    {"id": "sovits", "name": "GPT-SoVITS（用一段声音克隆）", "dirs": [], "remote": True},
 ]
 
 
 def _engines() -> list[dict[str, Any]]:
     s = deps.settings
     bases = [b for b in (s.models_dir, s.bundled_models_dir) if b is not None]  # 下载的、安装包里带的
-    return [{"id": e["id"], "name": e["name"], "installed": any((b / d).exists() for b in bases for d in e["dirs"])}
+    return [{"id": e["id"], "name": e["name"], "remote": bool(e.get("remote")),
+             "installed": bool(e.get("remote")) or any((b / d).exists() for b in bases for d in e["dirs"])}
             for e in TTS_ENGINES]
 
 
@@ -62,6 +67,9 @@ def read() -> dict[str, Any]:
             "ttsEngines": _engines(),
             "ttsSpeaker": s.tts_speaker,
             "ttsSpeed": s.tts_speed,
+            # 别处的语音服务：密钥不回显，只说填了没有
+            "ttsBaseUrl": s.tts_base_url, "ttsApiKeySet": bool(s.tts_api_key), "ttsModel": s.tts_model,
+            "ttsVoice": s.tts_voice, "ttsRefText": s.tts_ref_text,
             "wakeThreshold": s.wake_threshold,
             "endSilence": s.end_silence,
             "asrLanguage": s.asr_language,
@@ -104,7 +112,13 @@ class SettingsUpdate(BaseModel):
     imageModel: str | None = Field(default=None, max_length=100, pattern=r"^[\w./:-]*$")
     imageApiKey: str | None = Field(default=None, max_length=300)
     imageReference: bool | None = None
-    ttsEngine: Literal["melo", "kokoro", "matcha"] | None = None
+    ttsEngine: Literal["melo", "kokoro", "matcha", "cloud", "sovits"] | None = None
+    # 别处的语音服务（空字符串 = 清掉）：地址、密钥、模型、音色（GPT-SoVITS 是参考音频的路径）、参考音频说的话
+    ttsBaseUrl: str | None = Field(default=None, max_length=300)
+    ttsApiKey: str | None = Field(default=None, max_length=300)
+    ttsModel: str | None = Field(default=None, max_length=200)
+    ttsVoice: str | None = Field(default=None, max_length=500)
+    ttsRefText: str | None = Field(default=None, max_length=300)
     ttsSpeaker: int | None = Field(default=None, ge=0, le=200)
     ttsSpeed: float | None = Field(default=None, ge=0.5, le=2.0)
     wakeThreshold: float | None = Field(default=None, ge=0.05, le=0.6)
@@ -161,7 +175,24 @@ class SettingsUpdate(BaseModel):
             raise ValueError("生图地址要用 HTTPS，本机地址可用 HTTP。")
         return value
 
-    @field_validator("llmApiKey", "searchApiKey", "imageApiKey")
+    @field_validator("ttsBaseUrl")
+    @classmethod
+    def _tts_url(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        value = v.strip().rstrip("/")
+        if value and not tts_service_url(value):
+            raise ValueError("语音服务的地址要用 HTTPS，本机、局域网里的可以用 HTTP")
+        return value
+
+    @field_validator("ttsModel", "ttsVoice", "ttsRefText")
+    @classmethod
+    def _line(cls, v: str | None) -> str | None:
+        if v is not None and any(not ch.isprintable() for ch in v):
+            raise ValueError("不能有换行或控制字符")
+        return v.strip() if v is not None else v
+
+    @field_validator("llmApiKey", "searchApiKey", "imageApiKey", "ttsApiKey")
     @classmethod
     def _key(cls, v: str | None) -> str | None:
         if v is not None and any(c.isspace() for c in v.strip()):
@@ -180,6 +211,8 @@ ENV_NAMES = {
     "imageApiKey": "AILA_IMAGE_API_KEY", "imageReference": "AILA_IMAGE_REFERENCE",
     "calendarUrl": "AILA_CALENDAR_URL", "mailUser": "AILA_MAIL_USER", "mailPass": "AILA_MAIL_PASS", "mailHost": "AILA_MAIL_HOST",
     "ttsEngine": "AILA_TTS_ENGINE", "ttsSpeaker": "AILA_TTS_SPEAKER", "ttsSpeed": "AILA_TTS_SPEED",
+    "ttsBaseUrl": "AILA_TTS_BASE_URL", "ttsApiKey": "AILA_TTS_API_KEY", "ttsModel": "AILA_TTS_MODEL",
+    "ttsVoice": "AILA_TTS_VOICE", "ttsRefText": "AILA_TTS_REF_TEXT",
     "wakeThreshold": "AILA_WAKE_THRESHOLD", "endSilence": "AILA_END_SILENCE", "asrLanguage": "AILA_ASR_LANGUAGE",
 }
 

@@ -250,7 +250,13 @@ def _ears() -> Any:
 def _voice() -> Any:
     if not settings.voice:
         return None
+    from .voice.remote import REMOTE_ENGINES, RemoteConfig, RemoteVoice
     from .voice.tts import TtsConfig, Voice
+
+    if settings.tts_engine in REMOTE_ENGINES:  # 别处的语音服务：音色可以挑、可以克隆（voice/remote.py）
+        s = settings
+        remote = RemoteConfig(s.tts_engine, s.tts_base_url, s.tts_api_key, s.tts_model, s.tts_voice, s.tts_ref_text, s.tts_speed)
+        return _load("tts", lambda: RemoteVoice(remote))
 
     # 合成越快她开口越早：用一半逻辑核，最多 8 个（实测 4 → 8 线程，短句 330 → 230 毫秒）
     threads = min(8, max(2, (os.cpu_count() or 4) // 2))
@@ -413,7 +419,8 @@ def get_registry() -> SkillRegistry:
 
 LLM_KEYS = ("LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY")
 SEARCH_KEYS = ("SEARCH_PROVIDER", "SEARCH_API_KEY")
-TTS_KEYS = ("AILA_TTS_ENGINE", "AILA_TTS_SPEAKER", "AILA_TTS_SPEED")
+TTS_KEYS = ("AILA_TTS_ENGINE", "AILA_TTS_SPEAKER", "AILA_TTS_SPEED", "AILA_TTS_BASE_URL", "AILA_TTS_API_KEY",
+            "AILA_TTS_MODEL", "AILA_TTS_VOICE", "AILA_TTS_REF_TEXT")
 EAR_KEYS = ("AILA_WAKE_THRESHOLD", "AILA_END_SILENCE", "AILA_ASR_LANGUAGE")
 
 
