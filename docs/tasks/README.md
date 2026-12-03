@@ -1,22 +1,16 @@
-# 任务说明
+# 开发任务
 
-## 待做（Codex）
+## 待做
 
-现在没有。新任务写好说明后加在这里。
-
-## 已完成
-
-- [20 看截图点坐标](20-computer-vision.md)（[结果](20-computer-vision-result.md)），以及 18 的补充：已登录的本机 Agent 直接看截图（[结果](18-vision-models-result.md)）。Codex 做的。还要在真机上看：真模型一轮完整的看图加点击、多显示器、拖动、真的密码管理器窗口
-- [16 记忆留历史、定期整理](16-memory-history.md)（[结果](16-memory-history-result.md)）、[17 翻以前的对话](17-chat-search.md)（[结果](17-chat-search-result.md)）、[18 能看图的模型就把图给它看](18-vision-models.md)（[结果](18-vision-models-result.md)）、[19 按界面元素操作电脑](19-computer-elements.md)（[结果](19-computer-elements-result.md)）、[21 日和的表情、动作和口型](21-hiyori-motions.md)（[结果](21-hiyori-motions-result.md)）：Codex 做的，一起合并。还要在真机上看：19 的系统记事本空白页和真的密码管理器；18 用真的 Gemini 看图；21 长句子和不同音色下的口型
-- [15 对话里当场记住、忘掉](15-remember-in-chat.md)（[结果](15-remember-in-chat-result.md)）、[22 人格评测加上多轮对话](22-persona-multiturn.md)（[结果](22-persona-multiturn-result.md)）：Claude 做的；22 的真模型前后对比还没跑
-- [12 命令面板能找任务和项目](12-palette-search.md)（[结果](12-palette-search-result.md)）、[13 首次引导不挡操作](13-inline-onboarding.md)（[结果](13-inline-onboarding-result.md)）、[14 「关联 Gemini 对话」入口](14-gemini-button.md)（[结果](14-gemini-button-result.md)）：都已合并；12 的跨应用快捷键还要在真机上看
+当前没有新的交接任务。从最新的 `main` 开分支，按 [AGENTS.md](../../AGENTS.md) 记录改动、测试结果和待验证项。
 
 ## 待验收
 
-[06 Windows 安装包](06-installer.md)已合并，待在干净的 Windows 用户或虚拟机中安装、启动并卸载。打包命令见[桌面端 README](../../aila-desktop/README.md)，验收步骤见[真机测试计划](../real-test-plan.md)第 19 节。
+- 干净 Windows 环境中的安装、首次启动、覆盖升级和卸载，见 [06 安装包任务](06-installer.md) 和 [真实测试计划第 19 节](../real-test-plan.md#19-安装包2026-11-18-新加的)。
+- Windows 桌面操作覆盖多显示器、拖动、真实密码管理器窗口，以及模型看图后操作的完整流程。还要核对跨应用快捷键、首启动画和重播。
+- 使用真实 Gemini 登录态打开关联对话，核对不同音色下的 Live2D 口型，以及当场记忆和多轮人格的真模型表现。
 
-## 已归档
+## 历史交接
 
-任务 01–05、07–11 及 B（长任务）的说明和验收记录可在[归档前的仓库版本](https://github.com/fabfbaaf/aila/tree/e0d4b210e4eced9d77aeb099f54be5bb9b009758/docs/tasks)查看。当前用法见[产品使用指南](../../aila-ai/app/guide/guide.md)，尚需实机验证的流程见[真机测试计划](../real-test-plan.md)。
-
-新任务从最新的 `main` 开自己的分支，先读仓库根目录的 [AGENTS.md](../../AGENTS.md)，交付时写明改动、测试结果和待验证项。
+- 旧版任务 01–05、07–11 和 B 的说明与验收在 [历史记录](https://github.com/fabfbaaf/aila/tree/e0d4b210e4eced9d77aeb099f54be5bb9b009758/docs/tasks)。
+- 已合并的任务 12–22 的说明与验收在 [1.0.0 发布前的仓库快照](https://github.com/fabfbaaf/aila/tree/e4a7eb6ec47bf5c78d23f0a4986ad49ba13a4e08/docs/tasks)。当前功能入口见 [完整使用指南](../../aila-ai/app/guide/guide.md)。
