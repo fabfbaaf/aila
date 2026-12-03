@@ -193,4 +193,21 @@ export const EN15: Record<string, string> = {
   '语音合成返回 {n}': 'Speech synthesis returned {n}',
   '她什么时候听、怎么说话。听你说话在这台电脑上处理；她的声音用的是别处的语音服务，要说的话会发过去。':
     "When she listens and how she talks. Listening happens on this computer; her voice comes from an outside service, so what she says is sent there.",
+  // 导入语音模型（aila-ai/app/models_import.py）
+  '导入语音模型': 'Import voice models',
+  '从文件导入': 'From a file',
+  'GitHub 下不动的话，可以从别处拿到上面那几个模型的压缩包（.tar.bz2）或解压好的文件夹，导进来就不用下载。别的 sherpa-onnx 语音合成模型（VITS、Kokoro、Matcha）导进来是一个新的声音，在下面「语音引擎」里选。装之前她会先试念一句，念不出来的不装。':
+    "If GitHub downloads don't work, get the archives above (.tar.bz2) or unpacked folders from somewhere else and import them instead. Other sherpa-onnx speech models (VITS, Kokoro, Matcha) become a new voice you can pick under Voice engine below. She reads a test sentence first and skips anything that can't speak.",
+  '选压缩包…': 'Choose an archive…',
+  '选文件夹…': 'Choose a folder…',
+  '没开始导入': "Import didn't start",
+  '没导入：{why}': 'Not imported: {why}',
+  '导入好了，正在重启 AI 服务……': 'Imported. Restarting the AI service…',
+  '导入好了，可以用了': 'Imported and ready to use',
+  '准备导入……': 'Getting ready to import…',
+  '一个模型里有好几个人的声音时才用得上，从 0 号开始。': 'Only matters when a model has several speakers. Numbers start at 0.',
+  '还有一个下载或导入没做完，等它做完再导入': 'A download or import is still running. Import after it finishes',
+  '选解压好的语音模型文件夹': 'Choose an unpacked voice model folder',
+  '选语音模型压缩包或 .onnx 文件': 'Choose a voice model archive or .onnx file',
+  '语音模型': 'Voice models',
 }

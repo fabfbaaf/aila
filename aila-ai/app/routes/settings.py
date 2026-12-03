@@ -31,6 +31,14 @@ TTS_ENGINES = [
 ]
 
 
+def _imported() -> list[dict[str, Any]]:
+    """自己导入的声音（models/voices 里的，models_import.py）：引擎编号是 voice:文件夹名"""
+    from ..models_import import VOICE_PREFIX, voices
+
+    return [{"id": VOICE_PREFIX + n, "name": f"{n}（导入的）", "remote": False, "installed": True, "imported": True}
+            for n in voices(deps.settings.models_dir)]
+
+
 def _engines() -> list[dict[str, Any]]:
     s = deps.settings
     bases = [b for b in (s.models_dir, s.bundled_models_dir) if b is not None]  # 下载的、安装包里带的
@@ -64,7 +72,7 @@ def read() -> dict[str, Any]:
         "voice": {
             "enabled": s.voice,
             "ttsEngine": s.tts_engine,
-            "ttsEngines": _engines(),
+            "ttsEngines": _engines() + _imported(),
             "ttsSpeaker": s.tts_speaker,
             "ttsSpeed": s.tts_speed,
             # 别处的语音服务：密钥不回显，只说填了没有
@@ -112,7 +120,8 @@ class SettingsUpdate(BaseModel):
     imageModel: str | None = Field(default=None, max_length=100, pattern=r"^[\w./:-]*$")
     imageApiKey: str | None = Field(default=None, max_length=300)
     imageReference: bool | None = None
-    ttsEngine: Literal["melo", "kokoro", "matcha", "cloud", "sovits"] | None = None
+    # 自带的几种，或者导入的声音（voice:文件夹名，models_import.py）
+    ttsEngine: str | None = Field(default=None, pattern=r"^(melo|kokoro|matcha|cloud|sovits|voice:[\w.-]{1,60})$")
     # 别处的语音服务（空字符串 = 清掉）：地址、密钥、模型、音色（GPT-SoVITS 是参考音频的路径）、参考音频说的话
     ttsBaseUrl: str | None = Field(default=None, max_length=300)
     ttsApiKey: str | None = Field(default=None, max_length=300)
@@ -222,7 +231,10 @@ def write(update: SettingsUpdate) -> dict[str, Any]:
     changes = update.model_dump(exclude_none=True)
     if "personaProfile" in changes:
         save_profile(deps.settings.data_dir, changes.pop("personaProfile"))
-    if "ttsEngine" in changes and not next(e for e in _engines() if e["id"] == changes["ttsEngine"])["installed"]:
+    picked = next((e for e in _engines() + _imported() if e["id"] == changes.get("ttsEngine")), None)
+    if "ttsEngine" in changes and picked is None:
+        raise HTTPException(status_code=422, detail="没有这个导入的声音：去设置 → 语音重新导入")
+    if "ttsEngine" in changes and not picked["installed"]:
         raise HTTPException(status_code=422, detail="这个语音引擎的模型还没下载（scripts/download_models.py）")
     reloaded = deps.apply({ENV_NAMES[k]: str(v) for k, v in changes.items()})
     return {"reloaded": reloaded, "settings": read()}

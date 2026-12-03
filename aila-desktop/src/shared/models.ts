@@ -16,6 +16,8 @@ export interface ModelDownloadState {
   error: string | null
   /** 全部下完了（之后要重启 AI 服务才会加载） */
   finished: boolean
+  /** 在做的是导入（别处下好的模型，aila-ai/app/models_import.py），不是下载；进度行同一个格式，只是说法不一样 */
+  importing?: boolean
 }
 
 export const IDLE_DOWNLOAD: ModelDownloadState = {
@@ -31,13 +33,19 @@ export function applyDownloadLine(state: ModelDownloadState, raw: string): Model
   if (m) return { ...state, current: m[1], doneMb: Number(m[2]), totalMb: Number(m[3]), message: '' }
   if (line === '全部完成') return { ...state, finished: true, message: '全部下载好了' }
   if (line.startsWith('下载失败：')) return { ...state, error: line.slice('下载失败：'.length) }
-  if (/^(解压|完成|已存在，跳过)：|^下载向量模型/.test(line)) return { ...state, message: line }
+  if (line.startsWith('导入失败：')) return { ...state, error: line.slice('导入失败：'.length) }
+  if (/^(解压|完成|已存在，跳过|导入|试念一句|跳过)：|^下载向量模型/.test(line)) return { ...state, message: line }
   return state
 }
 
 /** 进度条下面那一行字 */
 /** lang：界面语言（页面传进来；不传是中文） */
 export function describeDownload(s: ModelDownloadState, lang: Lang = 'zh'): string {
+  if (s.importing) {
+    if (s.error) return translate(lang, '没导入：{why}', { why: s.error })
+    if (s.finished) return translate(lang, s.running ? '导入好了，正在重启 AI 服务……' : '导入好了，可以用了')
+    return s.message || (s.running ? translate(lang, '准备导入……') : '')
+  }
   if (s.error) return translate(lang, '没下完：{why}。网络好了再点一次，已经下好的不会重下', { why: s.error })
   if (s.finished) return translate(lang, s.running ? '下载好了，正在重启 AI 服务……' : '下载好了，语音可以用了')
   if (s.message) return s.message

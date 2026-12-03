@@ -24,7 +24,7 @@ py -3.12 -m venv .venv
 .venv\Scripts\python scripts\build_service.py   # → dist\aila-ai\aila-ai.exe（带 Python，用 PyInstaller --onedir）
 ```
 
-打好以后自己冒烟测试：`aila-ai.exe --self-check` 把各个库和它们自带的数据文件（语法、文字识别模型、网页提取的配置……）实际加载一遍，再起服务等 `/health` 返回 ok。要带进去的数据文件清单和原因写在脚本里。打包后的程序和 `python -m app` 一样，另外认两个参数：`--download-models`（下载语音模型，设置页的「下载语音模型」就是用它）、`--self-check`。桌面安装包怎么打见 `aila-desktop/README.md`「打包」。
+打好以后自己冒烟测试：`aila-ai.exe --self-check` 把各个库和它们自带的数据文件（语法、文字识别模型、网页提取的配置……）实际加载一遍，再起服务等 `/health` 返回 ok。要带进去的数据文件清单和原因写在脚本里。打包后的程序和 `python -m app` 一样，另外认几个参数：`--download-models`（下载语音模型，设置页的「下载语音模型」就是用它）、`--import-models 路径`（导入别处下好的模型，设置页「导入语音模型」）、`--self-check`。桌面安装包怎么打见 `aila-desktop/README.md`「打包」。
 
 ### 终端版 aila
 
@@ -218,6 +218,13 @@ data: {"type": "done"}
   - 和本机引擎一个样子（一句一句、返回 24kHz 的 float32），`/tts` 和做视频配音都不用改；本机引擎要排队，这里几句可以同时请求
   - 她要说的话会发过去：设置页写明；地址只许 HTTPS 或本机、局域网的 HTTP；密钥只写不读
   - 出错（密钥不对、连不上、音色不存在）`/tts` 回 502 和一句能看懂的话：桌面端试听时显示出来，平时这句只显示文字，一分钟内不再请求
+- **自己导入模型**（`models_import.py`，设置 → 语音「导入语音模型」，命令行 `python -m app --import-models 路径`）：
+  - GitHub 下不动时：从镜像、网盘、别的电脑拿到「下载语音模型」那几个包（`.tar.bz2` 或解压好的文件夹）导进来，按名字认出来放到下载会放的位置
+  - 换声音：别的 sherpa-onnx 语音合成模型（VITS、Kokoro、Matcha，文件夹里有 `.onnx` 和 `tokens.txt`）导进来放在 `models/voices/名字`，
+    引擎编号 `voice:名字`；配置按文件夹里有什么拼（词典、espeak-ng-data、dict、`*.fst`），多说话人的用「音色编号」挑
+  - 和下载一样在单独的进程里做、进度行同一个格式，装完桌面端重启服务；压缩包按数据过滤解压（拒绝绝对路径、`../`、链接），
+    新的声音先试念一句，念不出来的不装；同一个包里的声码器先装，Matcha 声音试念时用得上
+  - 模型在不在看模型文件（`present`：文件夹里有 `.onnx`，单个文件不是空的），只剩空文件夹的算缺
 
 ### 人设和她自己的日子（`persona.py`、`herself.py`）
 

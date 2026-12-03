@@ -129,7 +129,8 @@ async function listen(): Promise<void> {
 /** 下载语音模型（安装包不带模型）：进度从主进程推过来 */
 const download = ref<ModelDownloadState>(IDLE_DOWNLOAD)
 const missing = computed(() => settings.value?.voice.modelsMissing ?? [])
-const showDownload = computed(() => missing.value.length > 0 || download.value.running || download.value.finished || !!download.value.error)
+const importing = computed(() => !!download.value.importing)
+const showDownload = computed(() => missing.value.length > 0 || (!importing.value && (download.value.running || download.value.finished || !!download.value.error)))
 const percent = computed(() => (download.value.totalMb ? Math.min(100, Math.round((download.value.doneMb / download.value.totalMb) * 100)) : 0))
 // 浏览器里调试（npm run dev:web）没有桌面能力：不订阅
 const stopModels = bridge?.onModelsState((s) => {
@@ -142,6 +143,12 @@ onUnmounted(() => stopModels?.())
 async function startDownload(): Promise<void> {
   const res = await api.modelsDownload()
   if (!res.ok) download.value = { ...IDLE_DOWNLOAD, error: res.error ?? t('没开始下载') }
+}
+
+/** 导入别处下好的模型：选文件、文件夹的弹窗在主进程，进度和下载一样推过来 */
+async function importModels(kind: 'file' | 'folder'): Promise<void> {
+  const res = await api.modelsImport(kind)
+  if (!res.ok) download.value = { ...IDLE_DOWNLOAD, importing: true, error: res.error ?? t('没开始导入') }
 }
 
 onActivated(async () => {
@@ -191,11 +198,28 @@ onActivated(async () => {
           <span class="hint">
             {{ t('唤醒、听写、说话都要语音模型，约 460MB，从 sherpa-onnx 的 GitHub 发布页下载，放在这台电脑上。下载好以后 AI 服务会自动重启一次。') }}
           </span>
-          <div v-if="download.running && !download.finished" class="bar"><div :style="{ width: `${percent}%` }"></div></div>
-          <div v-if="describeDownloadL(download)" class="hint" :class="{ error: !!download.error }">{{ describeDownloadL(download) }}</div>
+          <div v-if="!importing && download.running && !download.finished" class="bar"><div :style="{ width: `${percent}%` }"></div></div>
+          <div v-if="!importing && describeDownloadL(download)" class="hint" :class="{ error: !!download.error }">{{ describeDownloadL(download) }}</div>
           <button v-if="missing.length && !download.running" class="btn" @click="startDownload">
             {{ download.error ? t('再试一次') : t('下载语音模型') }}
           </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>{{ t('导入语音模型') }}</h3>
+      <div class="row">
+        <span class="label">{{ t('从文件导入') }}</span>
+        <div>
+          <span class="hint">
+            {{ t('GitHub 下不动的话，可以从别处拿到上面那几个模型的压缩包（.tar.bz2）或解压好的文件夹，导进来就不用下载。别的 sherpa-onnx 语音合成模型（VITS、Kokoro、Matcha）导进来是一个新的声音，在下面「语音引擎」里选。装之前她会先试念一句，念不出来的不装。') }}
+          </span>
+          <div class="import-buttons">
+            <button class="btn" :disabled="download.running" @click="importModels('file')">{{ t('选压缩包…') }}</button>
+            <button class="btn" :disabled="download.running" @click="importModels('folder')">{{ t('选文件夹…') }}</button>
+          </div>
+          <div v-if="importing && describeDownloadL(download)" class="hint" :class="{ error: !!download.error }">{{ describeDownloadL(download) }}</div>
         </div>
       </div>
     </div>
@@ -258,11 +282,11 @@ onActivated(async () => {
           </div>
         </template>
       </template>
-      <div v-if="engine === 'kokoro'" class="row">
+      <div v-if="engine === 'kokoro' || engine.startsWith('voice:')" class="row">
         <span class="label">{{ t('音色编号') }}</span>
         <div>
-          <input v-model.number="speaker" type="number" min="0" max="102" style="width: 100px" />
-          <span class="hint">{{ t('Kokoro 有 103 种音色，3–57 号大多是中文女声。') }}</span>
+          <input v-model.number="speaker" type="number" min="0" :max="engine === 'kokoro' ? 102 : 200" style="width: 100px" />
+          <span class="hint">{{ engine === 'kokoro' ? t('Kokoro 有 103 种音色，3–57 号大多是中文女声。') : t('一个模型里有好几个人的声音时才用得上，从 0 号开始。') }}</span>
         </div>
       </div>
       <div class="row">
@@ -335,6 +359,12 @@ onActivated(async () => {
 
 input.wide {
   width: min(100%, 360px);
+}
+
+.import-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .hint.error {

@@ -196,7 +196,8 @@ export interface AiSettings {
     enabled: boolean
     ttsEngine: string
     /** remote：别处的语音服务（云端、GPT-SoVITS），不用下载模型、要填地址；旧版服务没有这一项 */
-    ttsEngines: { id: string; name: string; installed: boolean; remote?: boolean }[]
+    /** imported：自己导入的声音（编号 voice:名字，aila-ai/app/models_import.py） */
+    ttsEngines: { id: string; name: string; installed: boolean; remote?: boolean; imported?: boolean }[]
     ttsSpeaker: number
     ttsSpeed: number
     /** 别处的语音服务（aila-ai/app/voice/remote.py）：密钥只说填了没有；旧版服务没有这几项 */

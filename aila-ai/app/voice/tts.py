@@ -4,6 +4,9 @@
 - melo：中英混读，约 0.3 秒，MIT 许可（默认）
 - matcha：只会中文（英文单词会被跳过），约 0.1 秒；训练数据标贝只许非商业使用
 - kokoro：中英混读、上百种音色，但最慢（CPU 上实测一句 10 字约 1.3 秒，合成用时约是念出来时长的一半），有显卡时更合适
+
+另外是你自己导入的声音（models_import.py，AILA_TTS_ENGINE=voice:名字）：别的 sherpa-onnx 模型，
+按文件夹里有什么拼配置（custom_config），VITS、Kokoro、Matcha 三种都行。
 """
 
 import re
@@ -86,6 +89,45 @@ def _kokoro(m: Path, threads: int) -> so.OfflineTtsConfig:
     )
 
 
+def _files(d: Path, pattern: str) -> str:
+    return ",".join(str(p) for p in sorted(d.glob(pattern)))
+
+
+def _opt(p: Path) -> str:
+    return str(p) if p.exists() else ""
+
+
+def custom_config(d: Path, models_dir: Path, threads: int, deterministic: bool = False) -> so.OfflineTtsConfig:
+    """导入的声音：照文件夹里有的东西拼配置。词典（lexicon*.txt）、espeak-ng-data、dict、规则（*.fst、*.far）有就用"""
+    from ..models_import import VOCODER, tts_kind
+
+    kind = tts_kind(d)
+    lexicon = _files(d, "lexicon*.txt")
+    common = {"lexicon": lexicon, "tokens": str(d / "tokens.txt"), "data_dir": _opt(d / "espeak-ng-data"),
+              "dict_dir": _opt(d / "dict")}
+    if kind == "kokoro":
+        onnx = sorted(d.glob("*.onnx"))
+        model = so.OfflineTtsModelConfig(
+            kokoro=so.OfflineTtsKokoroModelConfig(model=str(onnx[0]), voices=str(d / "voices.bin"), **common),
+            num_threads=threads)
+    elif kind == "matcha":
+        vocoder = next((p for p in (d / VOCODER, models_dir / VOCODER) if p.exists()), None)
+        if vocoder is None:
+            raise ValueError(f"Matcha 模型还要一个声码器 {VOCODER}，先把它也导入")
+        model = so.OfflineTtsModelConfig(
+            matcha=so.OfflineTtsMatchaModelConfig(acoustic_model=str(sorted(d.glob("model-steps*.onnx"))[0]),
+                                                  vocoder=str(vocoder), **common),
+            num_threads=threads)
+    elif kind == "vits":
+        onnx = d / "model.onnx" if (d / "model.onnx").exists() else sorted(d.glob("*.onnx"))[0]
+        noise = {"noise_scale": 0.0, "noise_scale_w": 0.0} if deterministic else {}
+        model = so.OfflineTtsModelConfig(vits=so.OfflineTtsVitsModelConfig(model=str(onnx), **common, **noise),
+                                         num_threads=threads)
+    else:
+        raise ValueError(f"{d.name} 不像语音合成模型：要有 .onnx 模型和 tokens.txt")
+    return so.OfflineTtsConfig(model=model, rule_fsts=_files(d, "*.fst"), rule_fars=_files(d, "*.far"))
+
+
 ENGINES = {"melo": _melo, "matcha": _matcha, "kokoro": _kokoro}
 
 _URL = re.compile(r"https?://\S+")
@@ -106,12 +148,21 @@ def clean_for_speech(text: str) -> str:
 
 
 class Voice:
-    def __init__(self, cfg: TtsConfig) -> None:
-        if cfg.engine not in ENGINES:
-            raise ValueError(f"AILA_TTS_ENGINE 只能是 {' / '.join(ENGINES)}")
+    def __init__(self, cfg: TtsConfig, folder: Path | None = None) -> None:
+        """folder：导入的声音的文件夹（不给就按 cfg.engine 的 voice:名字 去 models/voices 里找）"""
         self._cfg = cfg
-        build = ENGINES[cfg.engine]
-        config = _melo(cfg.models_dir, cfg.threads, cfg.deterministic) if build is _melo else build(cfg.models_dir, cfg.threads)
+        if cfg.engine.startswith("voice:"):
+            from ..models_import import voice_dir
+
+            folder = folder or voice_dir(cfg.models_dir, cfg.engine)
+            if folder is None:
+                raise ValueError(f"找不到导入的声音 {cfg.engine[6:]}：去设置 → 语音重新导入，或者换个引擎")
+            config = custom_config(folder, cfg.models_dir, cfg.threads, cfg.deterministic)
+        elif cfg.engine in ENGINES:
+            build = ENGINES[cfg.engine]
+            config = _melo(cfg.models_dir, cfg.threads, cfg.deterministic) if build is _melo else build(cfg.models_dir, cfg.threads)
+        else:
+            raise ValueError(f"AILA_TTS_ENGINE 只能是 {' / '.join(ENGINES)}，或者导入的声音（voice:名字）")
         self._tts = so.OfflineTts(config)
         self.sample_rate: int = self._tts.sample_rate
         # 合成很吃 CPU，一次只合成一句；桌面端会提前请求下一句，排队等着就行

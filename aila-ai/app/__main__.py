@@ -2,6 +2,7 @@
 
     python -m app                       启动 AI 服务
     python -m app --download-models     下载语音模型和向量模型（后面可以跟类别，比如 tts-kokoro）
+    python -m app --import-models 路径   导入别处下好的语音模型（压缩包、文件夹、.onnx），见 models_import.py
     python -m app --self-check          打包后的自检：各个库和它们自带的数据文件都能加载
     python -m app --gemini-gateway      按需启动独立的 Gemini MCP 网关
 """
@@ -15,6 +16,10 @@ def main(argv: list[str] | None = None) -> int:
         from .models_download import main as download
 
         return download(args[1:])
+    if args[:1] == ["--import-models"]:
+        from .models_import import main as import_models
+
+        return import_models(args[1:])
     if args[:1] == ["--self-check"]:
         from .selfcheck import main as check
 
