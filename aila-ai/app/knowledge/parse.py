@@ -77,13 +77,16 @@ def _decode(data: bytes) -> str:
 
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+# 代码块的开头、结尾：``` 或 ~~~（三个以上，前面最多三个空格）
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
 
 def _markdown(text: str) -> list[Section]:
-    """按标题分段；没有标题的纯文本就是一整段"""
+    """按标题分段；没有标题的纯文本就是一整段。代码块里的 # 是注释（shell、Python），不当标题"""
     sections: list[Section] = []
     path: list[str] = []
     buf: list[str] = []
+    fence = ""  # 正在哪种代码块里（开头那串 ``` 或 ~~~），不在是空串
 
     def flush() -> None:
         if buf:
@@ -91,7 +94,16 @@ def _markdown(text: str) -> list[Section]:
             buf.clear()
 
     for line in text.splitlines():
-        m = _HEADING.match(line)
+        f = _FENCE.match(line)
+        if f:
+            mark = f.group(1)
+            if not fence:
+                fence = mark
+            elif mark[0] == fence[0] and len(mark) >= len(fence):
+                fence = ""
+            buf.append(line)
+            continue
+        m = None if fence else _HEADING.match(line)
         if m:
             flush()
             level = len(m.group(1))

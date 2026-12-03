@@ -69,6 +69,14 @@ def test_gbk_text_file() -> None:
     assert sections[0].text.startswith("周三下午")
 
 
+def test_markdown_comments_in_code_blocks_are_not_headings() -> None:
+    """代码块里的 # 是 shell、Python 注释：以前被当成一级标题，后面整篇的出处都错了（资料库评测查出来的）"""
+    text = "# 打包\n\n```powershell\n# 1. 先打服务\nnpm run build\n```\n\n~~~~\n# 也是注释\n~~~~\n\n## 她的形象\n\n正文\n"
+    sections = parse("说明.md", text.encode("utf-8"))
+    assert [s.heading for s in sections] == ["打包", "打包 > 她的形象"]
+    assert "# 1. 先打服务" in sections[0].text and "# 也是注释" in sections[0].text
+
+
 def test_docx_headings_and_tables() -> None:
     from docx import Document
 
