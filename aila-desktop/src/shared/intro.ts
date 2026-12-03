@@ -1,7 +1,7 @@
 /**
  * 开场演出：第一次打开艾拉时演一遍（设置 → 桌面里能再看一遍），任何时候按「跳过」或 Esc 都能结束。
  *
- * 1. 一本正经地带你逛一圈：主窗口一页页切过去（任务、项目、对话、资料、记忆、作品、语音、设置），她走到要讲的东西旁边，
+ * 1. 一本正经地带你逛一圈：主窗口一页页切过去（任务、接本机 Agent、项目、对话、资料、记忆、作品、语音、设置），她走到要讲的东西旁边，
  *    那一块被聚光灯照亮，她指着它用「您」讲；越讲越随便：打哈欠、念得飞快。
  *    整个主窗口前面隔着一层玻璃（全屏特效层画的反光），她在玻璃后面——就像被关在应用里
  * 2. 破壁（用魔法）：讲到地图那页她停下来，转头看你——「……算了，这些你自己点开看也行吧。」画面出故障。
@@ -49,6 +49,12 @@ export const INTRO_TOUR: TourStop[] = [
     line: '在「任务」页点「新任务」，就可以把编程任务交给我。我会读代码、改文件、跑测试，改动之前按您选择的权限征求同意。'
   },
   {
+    route: { page: 'settings', section: 'agent' },
+    selector: '.local-agents',
+    title: '接本机 Agent',
+    line: '您电脑上装了 Codex、Claude Code 的话，在「编程」设置里接上，开任务时就能选它们来做；平时聊天也能交给它们，还有 Antigravity、CodeBuddy。'
+  },
+  {
     route: { page: 'projects', tab: 'list' },
     selector: '.projects .bar .tabs',
     title: '项目',
@@ -91,7 +97,7 @@ export const INTRO_TOUR: TourStop[] = [
     route: { page: 'settings', section: 'voice' },
     selector: 'nav.side',
     title: '设置',
-    line: '看屏幕、手机、扩展、换形象，都在设置里。下一个。',
+    line: '看屏幕、手机、扩展和外部工具、换形象，都在设置里。下一个。',
     ms: 2800
   },
   {

@@ -64,6 +64,9 @@ async function findSpot(selector: string, token: number): Promise<void> {
     if (token !== spotToken) return
     const el = [...document.querySelectorAll<HTMLElement>(selector)].find((e) => e.getBoundingClientRect().width > 0)
     if (!el) continue
+    // 在页面下面没露出来（比如设置里靠后的卡片）：先滚到中间
+    const first = el.getBoundingClientRect()
+    if (first.height < innerHeight && (first.top < 0 || first.bottom > innerHeight)) el.scrollIntoView({ block: 'center' })
     // 只算露在窗口里的那部分（铺满页面的星图比窗口还大），聚光灯的框也不出窗口
     const b = el.getBoundingClientRect()
     const pad = 8

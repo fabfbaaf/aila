@@ -30,7 +30,10 @@ export const EN11: Record<string, string> = {
     'The Docs page holds your documents and notes. When you ask, I look through them and cite which one the answer came from.',
   '想说话就开语音唤醒，叫一声「你好艾拉」。声音能换，也能自己导入。':
     'Want to talk? Turn on voice wake-up and say "Hi Aila". You can change my voice, or import your own.',
-  '看屏幕、手机、扩展、换形象，都在设置里。下一个。': 'Screen watching, phone, extensions, my look: all in Settings. Next.',
+  '看屏幕、手机、扩展和外部工具、换形象，都在设置里。下一个。': 'Screen watching, phone, extensions and external tools, my look: all in Settings. Next.',
+  '接本机 Agent': 'Local agents',
+  '您电脑上装了 Codex、Claude Code 的话，在「编程」设置里接上，开任务时就能选它们来做；平时聊天也能交给它们，还有 Antigravity、CodeBuddy。':
+    'If you have Codex or Claude Code installed, connect them under Coding in Settings and pick them when starting a task. Everyday chat can go through them too, as well as Antigravity and CodeBuddy.',
   // 破壁、借鼠标、住下
   '……算了。这些你自己点开看也行吧。': "...Never mind. You can just click around and see for yourself.",
   '这个窗口，好挤啊。': 'This window is so cramped.',
