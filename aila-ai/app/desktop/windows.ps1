@@ -37,10 +37,14 @@ public static class AilaDesktop {
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] public static extern uint SendInput(uint count, Input[] input, int size);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);
     [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr module, uint thread);
     [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
     [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint attach, uint to, bool on);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr window);
 
     static volatile bool armed, watching, stopped, stopOnMouse;
     static Form strip;
@@ -114,6 +118,8 @@ public static class AilaDesktop {
         armed = false;
         if (strip != null && strip.IsHandleCreated) strip.Invoke(new Action(delegate { pointer.Hide(); strip.Hide(); }));
     }
+    /// <summary>对话里用：指针位置交给桌面端那只「艾拉指针」（打印成一行 {"pointer":[x,y]}），不画自己的标记</summary>
+    public static bool StreamPointer;
     public static bool Stopped { get { return stopped; } }
     public static bool CanAct { get { return armed && !stopped; } }
     public static bool CanPoint { get { return CanAct && !stopOnMouse; } }
@@ -161,6 +167,17 @@ public static class AilaDesktop {
     public static bool Focus(IntPtr window) {
         if (!armed || stopped || IsIconic(window)) return false;
         if (GetForegroundWindow() != window) SetForegroundWindow(window);
+        if (GetForegroundWindow() != window) {
+            // 你正在用别的程序时，Windows 不让后台进程把窗口提到前面（前台锁）：
+            // 暂时接上前台窗口的输入线程再提一次，提完马上断开。只在你确认过要做的这一步时走到这里
+            uint ignored;
+            uint them = GetWindowThreadProcessId(GetForegroundWindow(), out ignored);
+            uint me = GetCurrentThreadId();
+            if (them != 0 && them != me && AttachThreadInput(me, them, true)) {
+                try { BringWindowToTop(window); SetForegroundWindow(window); }
+                finally { AttachThreadInput(me, them, false); }
+            }
+        }
         return !stopped && GetForegroundWindow() == window;
     }
 
@@ -194,22 +211,83 @@ public static class AilaDesktop {
     static Input Button(uint flags) {
         return new Input { Data = new InputData { Mouse = new Mouse { Flags = flags } } };
     }
+    // ---- 她挪你的鼠标（点截图坐标、拖动）：看得见地滑过去，紫色指针跟着走，你一眼看出是她在动 ----
+
+    /// <summary>紫色指针标在 (x, y)：对话里交给桌面端的「艾拉指针」，别处画自己的标记（停下不动 850 毫秒后自己消失）</summary>
+    static void Mark(int x, int y) {
+        if (!CanAct) return;
+        if (StreamPointer) {
+            Console.Out.WriteLine("{\"pointer\":[" + x + "," + y + "]}");
+            Console.Out.Flush();
+            return;
+        }
+        if (strip == null || !strip.IsHandleCreated) return;
+        strip.Invoke(new Action(delegate {
+            pointer.Location = new System.Drawing.Point(x, y);
+            pointerUntil = DateTime.UtcNow.AddMilliseconds(850);
+            pointer.Show();
+        }));
+    }
+    static double Ease(double t) {
+        return t < 0.5 ? 2 * t * t : 1 - Math.Pow(-2 * t + 2, 2) / 2;
+    }
+    /// <summary>按距离定时长：一像素约 0.8 毫秒，限在 [min, max]</summary>
+    static int Duration(int x1, int y1, int x2, int y2, int min, int max) {
+        double d = Math.Sqrt((double)(x2 - x1) * (x2 - x1) + (double)(y2 - y1) * (y2 - y1));
+        return Math.Max(min, Math.Min(max, (int)(d * 0.8)));
+    }
+    /// <summary>
+    /// 光标从 (x1, y1) 先慢后快再慢地滑到 (x2, y2)，每 12 毫秒一步，指针隔一步跟一次。
+    /// inside：每一步都得还在这个窗口上（拖动时按着键，不能拖到别的程序上）；滑过去的路上不按键，经过别的窗口没关系
+    /// </summary>
+    static bool Glide(IntPtr window, int x1, int y1, int x2, int y2, int ms, bool inside) {
+        int steps = Math.Max(6, ms / 12);
+        for (int step = 1; step <= steps; step++) {
+            double t = Ease((double)step / steps);
+            int x = x1 + (int)Math.Round((x2 - x1) * t), y = y1 + (int)Math.Round((y2 - y1) * t);
+            if (inside && At(x, y) != window) return false;
+            if (!Send(window, new [] { Move(x, y) })) return false;
+            if (step % 2 == 0 || step == steps) Mark(x, y);
+            Thread.Sleep(12);
+        }
+        return CanAct;
+    }
+    /// <summary>从光标现在的位置滑到 (x, y)；离得很近就直接过去</summary>
+    static bool Approach(IntPtr window, int x, int y) {
+        Point now;
+        if (!GetCursorPos(out now)) return Send(window, new [] { Move(x, y) });
+        return Glide(window, now.X, now.Y, x, y, Duration(now.X, now.Y, x, y, 120, 420), false);
+    }
     public static bool Click(IntPtr window, int x, int y) {
+        if (At(x, y) != window || !Approach(window, x, y)) return false;
+        Thread.Sleep(60); // 停一下再按：看得清点在哪
         return At(x, y) == window && Send(window, new [] { Move(x, y), Button(2), Button(4) });
     }
+    /// <summary>
+    /// 按住拖动：拖地图和画布平移页面、拖滑块、框选文字、拖动排序。
+    /// 先滑到起点；按下后先挪 6 像素（过了系统的拖动门槛，程序才认这是拖），再慢慢拖到终点，停一下再松开
+    /// （有的程序要鼠标在落点上停住才认放下的位置）。全程只在这一个窗口里。
+    /// </summary>
     public static bool Drag(IntPtr window, int x1, int y1, int x2, int y2) {
         int distance = Math.Max(Math.Abs(x2 - x1), Math.Abs(y2 - y1));
         if (distance == 0) return false;
         for (int i = 0; i <= distance; i++) {
             if (!CanAct || At(x1 + (x2 - x1) * i / distance, y1 + (y2 - y1) * i / distance) != window) return false;
         }
-        if (!Send(window, new [] { Move(x1, y1), Button(2) })) return false;
+        if (!Approach(window, x1, y1)) return false;
+        Thread.Sleep(60);
+        if (At(x1, y1) != window || !Send(window, new [] { Move(x1, y1), Button(2) })) return false;
         try {
-            for (int step = 1; step <= 16; step++) {
-                int x = x1 + (x2 - x1) * step / 16, y = y1 + (y2 - y1) * step / 16;
-                if (At(x, y) != window || !Send(window, new [] { Move(x, y) })) return false;
-                Thread.Sleep(14);
-            }
+            int nudge = Math.Min(6, distance);
+            int nx = x1 + (x2 - x1) * nudge / distance, ny = y1 + (y2 - y1) * nudge / distance;
+            Thread.Sleep(40);
+            if (!Send(window, new [] { Move(nx, ny) })) return false;
+            Mark(nx, ny);
+            Thread.Sleep(40);
+            if (!Glide(window, nx, ny, x2, y2, Duration(nx, ny, x2, y2, 250, 900), true)) return false;
+            Thread.Sleep(80);
+            if (!Send(window, new [] { Move(x2, y2) })) return false; // 在落点上再「动」一下，让程序更新放下的位置
+            Thread.Sleep(40);
             return CanAct;
         } finally {
             // 停止时也释放已经按下的按钮，停止后不再移动鼠标。
@@ -220,6 +298,7 @@ public static class AilaDesktop {
 '@
 $backgroundCode = [IO.File]::ReadAllText([IO.Path]::Combine([IO.Path]::GetDirectoryName($env:AILA_DESKTOP_SCRIPT), 'background.cs'))
 Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition ($desktopCode + "`n" + $backgroundCode)
+[AilaDesktop]::StreamPointer = ($env:AILA_DESKTOP_POINTER_STREAM -eq '1')
 
 try { [void][AilaDesktop]::SetProcessDpiAwarenessContext([IntPtr](-4)) } catch {}
 
