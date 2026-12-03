@@ -138,11 +138,17 @@ import { IdSet, OffRecord } from './offRecord'
 import { TtsBackoff } from './ttsBackoff'
 import { randomUUID } from 'node:crypto'
 import { cleanChatMemoryOp } from '../shared/memoryChip'
+import { placeWindow } from './place'
 
 // 桌面窗口：透明、无边框、置顶，只在角色身上响应鼠标
 const WIN_WIDTH = 300
 const WIN_HEIGHT = 480
 const SNAP_DISTANCE = 24
+
+/** 挪她：带着固定大小挪（缩放不是 100% 时只 setPosition 窗口会越挪越大，见 place.ts） */
+function placePet(w: BrowserWindow, x: number, y: number): void {
+  placeWindow(w, x, y, { width: WIN_WIDTH, height: WIN_HEIGHT })
+}
 /** 随时叫出对话框的全局快捷键（A = Aila） */
 const CHAT_SHORTCUT = 'Alt+Shift+A'
 const PALETTE_SHORTCUT = 'Alt+Shift+K'
@@ -583,7 +589,7 @@ function walkToPoint(to: Point): Promise<void> {
       }
       const t = (Date.now() - start) / ms
       const p = walkPoint(from, to, t)
-      win.setPosition(p.x, p.y)
+      placePet(win, p.x, p.y)
       if (t >= 1) {
         stopWalk()
         win.webContents.send('character:arrived', 'stroll')
@@ -704,7 +710,7 @@ async function runEntrance(e: Entrance): Promise<void> {
     if (!win || win.isDestroyed() || drag) return finishEntrance(false) // 半空中被你拖住了：就停在那儿
     const t = (Date.now() - begin) / ENTRANCE_MS.jump
     const p = jumpPoint(from, e.home, t, height)
-    win.setPosition(p.x, p.y)
+    placePet(win, p.x, p.y)
     if (t >= 1) finishEntrance(false)
   }, 16)
 }
@@ -735,7 +741,7 @@ function finishEntrance(skipped: boolean): void {
   if (e.card && !e.card.isDestroyed()) e.card.destroy()
   if (!win || win.isDestroyed()) return
   if (skipped) {
-    win.setPosition(e.home.x, e.home.y)
+    placePet(win, e.home.x, e.home.y)
     if (desktop?.presence.visible ?? true) win.showInactive()
   }
   sendEntrance('land')
@@ -876,7 +882,7 @@ function snapToEdges(): void {
   if (Math.abs(wa.x + wa.width - (b.x + b.width)) < SNAP_DISTANCE) x = wa.x + wa.width - b.width
   if (Math.abs(wa.y + wa.height - (b.y + b.height)) < SNAP_DISTANCE) y = wa.y + wa.height - b.height
   if (Math.abs(b.y - wa.y) < SNAP_DISTANCE) y = wa.y
-  win.setPosition(x, y)
+  placePet(win, x, y)
 }
 
 async function chooseModel(parent: BrowserWindow | null = win): Promise<void> {
@@ -939,7 +945,7 @@ function walkTo(target: MoveTarget): void {
     if (!win || win.isDestroyed() || !win.isVisible()) return stopWalk()
     const t = (Date.now() - start) / ms
     const p = walkPoint(from, to, t)
-    win.setPosition(p.x, p.y)
+    placePet(win, p.x, p.y)
     if (t >= 1) {
       stopWalk()
       win.webContents.send('character:arrived', target)
@@ -950,7 +956,7 @@ function walkTo(target: MoveTarget): void {
 function resetPosition(): void {
   if (!win) return
   const { workArea } = screen.getPrimaryDisplay()
-  win.setPosition(workArea.x + workArea.width - WIN_WIDTH - 40, workArea.y + workArea.height - WIN_HEIGHT)
+  placePet(win, workArea.x + workArea.width - WIN_WIDTH - 40, workArea.y + workArea.height - WIN_HEIGHT)
 }
 
 function openChat(): void {
@@ -1207,7 +1213,7 @@ function registerIpc(): void {
   ipcMain.on('win:drag-move', () => {
     if (!win || !drag) return
     const c = screen.getCursorScreenPoint()
-    win.setPosition(drag.winX + c.x - drag.cursorX, drag.winY + c.y - drag.cursorY)
+    placePet(win, drag.winX + c.x - drag.cursorX, drag.winY + c.y - drag.cursorY)
   })
 
   ipcMain.on('win:drag-end', () => {

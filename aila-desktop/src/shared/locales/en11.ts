@@ -24,6 +24,13 @@ export const EN11: Record<string, string> = {
   '「记忆」页里是我记得的事。您也可以直接告诉我，或者让我忘掉……':
     'The Memory page lists what I remember. You can also just tell me things, or have me forget them...',
   '语音、看屏幕、扩展，都在设置里。下一个。': 'Voice, screen watching, extensions: all in Settings. Next.',
+  '在「项目」页登记您的代码，我就能按意思搜、按报错找。「看懂」能带您一层层读懂陌生的代码库。在终端里输入 aila，也能找我干活。':
+    'Register your code on the Projects page, and I can search it by meaning and trace errors through it. "Understand" walks you through an unfamiliar codebase layer by layer. You can also put me to work by typing aila in a terminal.',
+  '「资料」页可以放您的文档和笔记。您问的时候我会去翻，回答时注明出自哪一份。':
+    'The Docs page holds your documents and notes. When you ask, I look through them and cite which one the answer came from.',
+  '想说话就开语音唤醒，叫一声「你好艾拉」。声音能换，也能自己导入。':
+    'Want to talk? Turn on voice wake-up and say "Hi Aila". You can change my voice, or import your own.',
+  '看屏幕、手机、扩展、换形象，都在设置里。下一个。': 'Screen watching, phone, extensions, my look: all in Settings. Next.',
   // 破壁、借鼠标、住下
   '……算了。这些你自己点开看也行吧。': "...Never mind. You can just click around and see for yourself.",
   '这个窗口，好挤啊。': 'This window is so cramped.',

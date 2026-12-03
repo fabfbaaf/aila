@@ -30,6 +30,7 @@ import {
 } from '../shared/intro'
 import type { ShellRoute } from '../shared/shell'
 import { startCursorHelper, type CursorHelper } from './cursor'
+import { placeWindow } from './place'
 
 export interface IntroDeps {
   pet: () => BrowserWindow | null
@@ -136,7 +137,7 @@ export class IntroDirector {
     d.scene({ scene: 'tour', index: 0 })
     let spot = await this.readSpot()
     const first = spot ? standBeside(spot, main.getContentBounds(), d.petSize) : presenterPosition(full, d.petSize)
-    pet.setPosition(first.x, first.y)
+    this.placePet(first)
     pet.showInactive()
     d.fx.above(true)
     await this.wait(400)
@@ -313,7 +314,10 @@ export class IntroDirector {
       const workArea = d.workArea()
       const to = { x: workArea.x + Math.round(workArea.width * 0.06), y: workArea.y + Math.round(workArea.height * 0.1) }
       const grabTo = { x: to.x + (grab.x - b.x), y: to.y + (grab.y - b.y) }
-      at = await this.moveCursor(at, grabTo, INTRO_MS.drag, (p) => this.d.main()?.setPosition(p.x - (grab.x - b.x), p.y - (grab.y - b.y)))
+      at = await this.moveCursor(at, grabTo, INTRO_MS.drag, (p) => {
+        const m = this.d.main()
+        if (m) placeWindow(m, p.x - (grab.x - b.x), p.y - (grab.y - b.y), b)
+      })
       // 点「对话」，在输入框里打字再删掉
       const chatIcon = await this.elementPoint('.rail .ic:nth-of-type(2)')
       if (chatIcon) {
@@ -404,12 +408,18 @@ export class IntroDirector {
     })
   }
 
+  /** 挪她，带着固定大小（见 place.ts） */
+  private placePet(p: Point): void {
+    const pet = this.d.pet()
+    if (pet && !pet.isDestroyed()) placeWindow(pet, p.x, p.y, this.d.petSize)
+  }
+
   /** 她在桌面上平移到另一个位置（撞墙、弹回来）：先快后慢 */
   private async movePet(from: { x: number; y: number }, to: { x: number; y: number }, ms: number): Promise<void> {
     await this.animate(ms, (t) => {
       if (this.d.dragging()) return
       const e = ease(t)
-      this.d.pet()?.setPosition(Math.round(from.x + (to.x - from.x) * e), Math.round(from.y + (to.y - from.y) * e))
+      this.placePet({ x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e })
     })
   }
 
@@ -430,7 +440,7 @@ export class IntroDirector {
     await this.animate(1050, (t) => {
       if (this.d.dragging()) return
       const p = jumpPoint(from, to, t, height)
-      this.d.pet()?.setPosition(p.x, p.y)
+      this.placePet(p)
       if (frame++ % 2 === 0 && t < 0.97) {
         this.d.fx.send({ fx: 'trail', x: p.x + Math.round(this.d.petSize.width / 2) - workArea.x, y: p.y + Math.round(this.d.petSize.height * 0.72) - workArea.y })
       }
@@ -511,7 +521,7 @@ export class IntroDirector {
       const pet = d.pet()
       const home = d.home()
       if (pet && !pet.isDestroyed()) {
-        pet.setPosition(home.x, home.y)
+        placeWindow(pet, home.x, home.y, d.petSize)
         pet.showInactive()
       }
       d.phase('land', false)

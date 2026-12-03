@@ -39,7 +39,7 @@ describe('开场演出', () => {
     expect(INTRO_TOUR[INTRO_TOUR.length - 1].route.page).toBe('projects')
     // 几个主要页面都去了
     const pages = new Set(INTRO_TOUR.map((s) => s.route.page))
-    for (const p of ['tasks', 'chat', 'memory', 'studio', 'settings', 'projects']) expect(pages.has(p as never)).toBe(true)
+    for (const p of ['tasks', 'chat', 'knowledge', 'memory', 'studio', 'settings', 'projects']) expect(pages.has(p as never)).toBe(true)
   })
 
   it('一站念多久：短的按最少时间，长的按字数', () => {
