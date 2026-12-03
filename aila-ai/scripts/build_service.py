@@ -26,6 +26,8 @@ DIST = ROOT / "dist"
 OUT = DIST / "aila-ai"
 EXE = OUT / "aila-ai.exe"
 SMOKE_PORT = 8799
+SMOKE_TIMEOUT = 120
+SMOKE_LOG_BYTES = 8192
 
 # 库自带的数据文件和用到时才导入的模块。PyInstaller 只看得见直接 import 的代码，下面这些都是试出来的：
 COLLECT_ALL = [
@@ -123,25 +125,37 @@ def self_check(env: dict[str, str]) -> None:
 def smoke(env: dict[str, str]) -> float:
     """起服务，等 /health 返回 ok，返回用了几秒"""
     print("起服务 ……", flush=True)
+    # 健康检查只访问本机，不能被打包环境的代理转走。
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    url = f"http://127.0.0.1:{env['AILA_PORT']}/health"
     start = time.monotonic()
-    proc = subprocess.Popen([str(EXE)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    try:
-        while time.monotonic() - start < 120:
-            if proc.poll() is not None:
-                out = proc.stdout.read().decode("utf-8", "replace") if proc.stdout else ""
-                raise RuntimeError(f"服务退出了（{proc.returncode}）：\n{out[-3000:]}")
-            try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{env['AILA_PORT']}/health", timeout=2) as r:
-                    data = json.loads(r.read())
-                if data.get("ok"):
-                    return time.monotonic() - start
-            except OSError:
-                pass
-            time.sleep(0.5)
-        raise RuntimeError("120 秒内 /health 没有返回 ok")
-    finally:
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
-        proc.wait(timeout=10)
+    failure = f"{SMOKE_TIMEOUT} 秒内 /health 没有返回 ok"
+    last_probe = "还没有收到响应"
+    # 写临时日志，服务输出多时也不会等着父进程读管道。失败时只显示末尾。
+    with tempfile.TemporaryFile() as log:
+        proc = subprocess.Popen([str(EXE)], env=env, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            while time.monotonic() - start < SMOKE_TIMEOUT:
+                if proc.poll() is not None:
+                    failure = f"服务退出了（{proc.returncode}）"
+                    break
+                try:
+                    with opener.open(url, timeout=2) as response:
+                        data = json.load(response)
+                    if isinstance(data, dict) and data.get("ok") is True:
+                        return time.monotonic() - start
+                    last_probe = "响应缺少 ok=true"
+                except (OSError, ValueError) as err:
+                    last_probe = str(err)
+                time.sleep(0.5)
+        finally:
+            if proc.poll() is None:
+                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+            proc.wait(timeout=10)
+        log.seek(0, os.SEEK_END)
+        log.seek(max(0, log.tell() - SMOKE_LOG_BYTES))
+        output = log.read().decode("utf-8", "replace").strip()
+    raise RuntimeError(f"{failure}\n最后一次健康检查（{url}） {last_probe}\n服务启动日志\n{output or '没有输出'}")
 
 
 def size_mb(path: Path) -> float:
