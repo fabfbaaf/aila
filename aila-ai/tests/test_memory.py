@@ -1,6 +1,7 @@
 """长期记忆：回想挑哪些、提取出的操作怎么校验、接口"""
 
 import json
+import zlib
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -24,7 +25,7 @@ class FakeEmbedder:
     def _vec(self, text: str) -> np.ndarray:
         v = np.zeros(512, dtype=np.float32)
         for a, b in zip(text, text[1:]):
-            v[hash(a + b) % 512] += 1
+            v[zlib.crc32((a + b).encode()) % 512] += 1  # 不用 hash()：它每次运行都不一样，偶尔撞到一起测试就挂
         n = np.linalg.norm(v)
         return v / n if n else v
 

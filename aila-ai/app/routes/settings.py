@@ -14,7 +14,7 @@ from .. import deps
 from ..creation_images import image_service_url
 from ..deps import get_model, mcp_status, status
 from ..llm import ChatModel, classify_error
-from ..models_download import missing as missing_models
+from ..models_download import missing as missing_models, present
 from ..persona import PROFILE_MAX, STYLES, read_profile, save_profile
 from ..vision import VisionMode, model_can_see
 from ..voice.remote import service_url as tts_service_url
@@ -35,7 +35,7 @@ def _engines() -> list[dict[str, Any]]:
     s = deps.settings
     bases = [b for b in (s.models_dir, s.bundled_models_dir) if b is not None]  # 下载的、安装包里带的
     return [{"id": e["id"], "name": e["name"], "remote": bool(e.get("remote")),
-             "installed": bool(e.get("remote")) or any((b / d).exists() for b in bases for d in e["dirs"])}
+             "installed": bool(e.get("remote")) or any(present(b / d) for b in bases for d in e["dirs"])}
             for e in TTS_ENGINES]
 
 
