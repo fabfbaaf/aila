@@ -76,7 +76,7 @@ watch(lang, () => void check())
 </script>
 
 <template>
-  <div class="card" :aria-busy="checking || installing">
+  <div class="card local-agents" :aria-busy="checking || installing">
     <h3>{{ t('本机 Agent') }}</h3>
     <p class="hint">
       {{ t('开新任务时可选择本机的 Agent。登录和模型配置在各自的命令行工具里完成，任务进度和权限请求在艾拉里查看。') }}

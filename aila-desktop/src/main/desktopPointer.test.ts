@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const electron = vi.hoisted(() => {
   const window = {
     setAlwaysOnTop: vi.fn(), setIgnoreMouseEvents: vi.fn(), showInactive: vi.fn(), once: vi.fn(),
-    setPosition: vi.fn(), loadURL: vi.fn(async () => undefined), isDestroyed: vi.fn(() => false)
+    setBounds: vi.fn(), loadURL: vi.fn(async () => undefined), isDestroyed: vi.fn(() => false)
   }
   const screen = {
     getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 10, y: 20 } })),
@@ -29,7 +29,7 @@ describe('艾拉指针', () => {
       width: 30, height: 30, focusable: false, transparent: true, skipTaskbar: true
     }))
     expect(electron.window.setIgnoreMouseEvents).toHaveBeenCalledWith(true)
-    expect(electron.window.setPosition).toHaveBeenLastCalledWith(34, 44)
+    expect(electron.window.setBounds).toHaveBeenLastCalledWith({ x: 34, y: 44, width: 30, height: 30 })
     const show = electron.window.once.mock.calls.find(([event]) => event === 'ready-to-show')?.[1]
     show?.()
     expect(electron.window.showInactive).toHaveBeenCalledOnce()
@@ -39,11 +39,11 @@ describe('艾拉指针', () => {
     vi.useFakeTimers()
     const pointer = new DesktopPointer()
     pointer.move(1, [-400, 200])
-    expect(electron.window.setPosition).toHaveBeenLastCalledWith(-202, 98)
+    expect(electron.window.setBounds).toHaveBeenLastCalledWith({ x: -202, y: 98, width: 30, height: 30 })
     pointer.move(2, [-301, 241])
     pointer.rest(1)
-    expect(electron.window.setPosition).toHaveBeenLastCalledWith(-152, 119)
+    expect(electron.window.setBounds).toHaveBeenLastCalledWith({ x: -152, y: 119, width: 30, height: 30 })
     vi.advanceTimersByTime(900)
-    expect(electron.window.setPosition).toHaveBeenLastCalledWith(34, 44)
+    expect(electron.window.setBounds).toHaveBeenLastCalledWith({ x: 34, y: 44, width: 30, height: 30 })
   })
 })

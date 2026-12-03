@@ -1,6 +1,7 @@
 // 艾拉的常驻指针。窗口只画标记，布局和移动都在主进程，不接收用户输入。
 
 import { BrowserWindow, screen } from 'electron'
+import { placeWindow } from './place'
 
 const SIZE = 30
 const TIP = 2
@@ -56,7 +57,7 @@ export class DesktopPointer {
     const point = { x: Math.round(dip.x), y: Math.round(dip.y) }
     const { x, y, width, height } = screen.getDisplayNearestPoint(point).bounds
     if (point.x < x || point.y < y || point.x >= x + width || point.y >= y + height) return
-    this.window.setPosition(point.x - TIP, point.y - TIP)
+    placeWindow(this.window, point.x - TIP, point.y - TIP, { width: SIZE, height: SIZE })
     this.owner = chat
     clearTimeout(this.timer)
     this.timer = setTimeout(() => this.rest(chat), REST_MS)
@@ -67,6 +68,6 @@ export class DesktopPointer {
     clearTimeout(this.timer)
     this.owner = undefined
     const { x, y } = screen.getPrimaryDisplay().workArea
-    this.window.setPosition(x + MARGIN, y + MARGIN)
+    placeWindow(this.window, x + MARGIN, y + MARGIN, { width: SIZE, height: SIZE })
   }
 }

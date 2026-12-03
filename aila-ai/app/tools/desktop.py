@@ -81,7 +81,8 @@ def desktop_skill(audit: Path) -> Skill:
              screenshot, lambda _: "正在查看窗口截图", requires_vision=True),
         write("click_at", "没有可用控件编号时，点击最新截图中的一个像素坐标。需要确认。",
               position, ["x", "y"], vision=True),
-        write("drag", "没有可用控件编号时，在同一窗口内按最新截图坐标拖动。需要确认。",
+        write("drag", "没有可用控件编号时，在同一窗口内按最新截图坐标按住拖动：拖地图、画布、看图软件来平移页面，"
+              "拖滑块，框选文字，拖动排序。翻普通页面优先用 desktop_scroll。需要确认。",
               {"from": point, "to": point}, ["from", "to"], vision=True),
     ]
     return Skill("desktop_elements", "操作电脑", "查看 Windows 窗口，确认后点控件、填表或打开程序。按 Esc 可以停下。",
