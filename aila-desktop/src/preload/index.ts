@@ -116,6 +116,8 @@ const api = {
   aiUrl: process.env['AILA_AI_URL'] ?? AI_SERVICE_URL,
   /** preview：设置页的「试听」，语音合成用不了时要报错（平时用不了就只显示文字） */
   synthesize: (text: string, preview = false): Promise<ArrayBuffer | null> => ipcRenderer.invoke('tts:synthesize', text, preview),
+  /** 设置页试听：念不出来时带回原因 */
+  previewVoice: (text: string): Promise<{ ok: boolean; audio?: ArrayBuffer; error?: string }> => ipcRenderer.invoke('tts:preview', text),
   voiceWarmup: (parts: { tts?: boolean; ears?: boolean }): Promise<void> => ipcRenderer.invoke('voice:warmup', parts),
   onVoiceMenu: (cb: (action: VoiceMenuAction) => void): Unsubscribe => listen('voice:menu', cb),
 

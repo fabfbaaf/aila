@@ -166,4 +166,31 @@ export const EN15: Record<string, string> = {
   '她整理的记忆笔记': 'Memory notes she wrote',
   '她把记得的事和你们一起做过的事整理成这几篇，查记忆时会翻。记忆变了她会自己重新整理；要她忘掉什么，去记忆页删。':
     'She sorts what she remembers and what you did together into these notes and reads them when recalling. They update when her memories change; to make her forget something, delete it on the Memory page.',
+  // 别处的语音服务（设置 → 语音）
+  'MeloTTS（中英混读，反应快）': 'MeloTTS (Chinese + English, fast)',
+  'Kokoro（音色多，慢一倍）': 'Kokoro (many voices, twice as slow)',
+  'Matcha（最快，只会中文）': 'Matcha (fastest, Chinese only)',
+  '云端语音（OpenAI 兼容接口，能挑音色、克隆）': 'Cloud voice (OpenAI-compatible API, pick or clone a voice)',
+  'GPT-SoVITS（用一段声音克隆）': 'GPT-SoVITS (clone a voice from a short clip)',
+  '用别处的语音服务时，她要说的每句话都会发给这个服务去合成。': 'With an outside voice service, every sentence she says is sent to that service to be spoken.',
+  地址: 'Address',
+  音色: 'Voice',
+  '已填，留空不改': 'Set; leave blank to keep',
+  还没填: 'Not set',
+  'OpenAI 兼容的接口地址，一般以 /v1 结尾。': 'An OpenAI-compatible API address, usually ending in /v1.',
+  'GPT-SoVITS 的 api_v2 地址（python api_v2.py 起的服务，默认 9880 端口）。': 'The GPT-SoVITS api_v2 address (started with python api_v2.py, port 9880 by default).',
+  '硅基流动的预置音色写成「模型:音色名」（anna、bella、claire、diana 是女声）；上传一段声音克隆以后拿到的音色编号也填在这里。':
+    'SiliconFlow preset voices are written as "model:name" (anna, bella, claire and diana are female); a voice ID you get after uploading a clip to clone also goes here.',
+  用硅基流动的例子填: 'Fill in the SiliconFlow example',
+  参考音频: 'Reference audio',
+  'GPT-SoVITS 那台电脑上的路径。3–10 秒、说话清楚、没有背景音乐的一段，她就用这个声音说话。':
+    'A path on the computer running GPT-SoVITS. Use a clear 3–10 second clip with no background music, and she will speak in that voice.',
+  参考音频说的话: 'Words in the reference audio',
+  这段音频里说的原话: 'Exactly what is said in the clip',
+  '试听失败：{why}': 'Preview failed: {why}',
+  '语音合成还没准备好（刚换了声音的话等几秒再试）': "Speech isn't ready yet (if you just switched voices, wait a few seconds and try again)",
+  '试听失败：返回的声音放不出来': "Preview failed: the returned audio can't be played",
+  '语音合成返回 {n}': 'Speech synthesis returned {n}',
+  '她什么时候听、怎么说话。听你说话在这台电脑上处理；她的声音用的是别处的语音服务，要说的话会发过去。':
+    "When she listens and how she talks. Listening happens on this computer; her voice comes from an outside service, so what she says is sent there.",
 }

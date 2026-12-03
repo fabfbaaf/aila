@@ -195,9 +195,18 @@ export interface AiSettings {
   voice: {
     enabled: boolean
     ttsEngine: string
-    ttsEngines: { id: string; name: string; installed: boolean }[]
+    /** remote：别处的语音服务（云端、GPT-SoVITS），不用下载模型、要填地址；旧版服务没有这一项 */
+    ttsEngines: { id: string; name: string; installed: boolean; remote?: boolean }[]
     ttsSpeaker: number
     ttsSpeed: number
+    /** 别处的语音服务（aila-ai/app/voice/remote.py）：密钥只说填了没有；旧版服务没有这几项 */
+    ttsBaseUrl?: string
+    ttsApiKeySet?: boolean
+    ttsModel?: string
+    /** 云端是音色编号，GPT-SoVITS 是参考音频的路径 */
+    ttsVoice?: string
+    /** GPT-SoVITS：参考音频里说的话 */
+    ttsRefText?: string
     wakeThreshold: number
     endSilence: number
     asrLanguage: 'zh' | 'auto'
@@ -242,6 +251,12 @@ export interface AiSettingsUpdate {
   ttsEngine?: string
   ttsSpeaker?: number
   ttsSpeed?: number
+  ttsBaseUrl?: string
+  /** 空字符串表示清掉 */
+  ttsApiKey?: string
+  ttsModel?: string
+  ttsVoice?: string
+  ttsRefText?: string
   wakeThreshold?: number
   endSilence?: number
   asrLanguage?: 'zh' | 'auto'

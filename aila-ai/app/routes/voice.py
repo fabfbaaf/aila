@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from ..deps import get_ears, get_voice, status
 from ..security import LOCAL_ORIGIN
 from ..voice import float_to_wav, pcm16_to_float
+from ..voice.remote import RemoteTtsError
 
 log = logging.getLogger("aila")
 router = APIRouter()
@@ -48,7 +49,10 @@ async def tts(req: TtsRequest, voice: Any = Depends(get_voice)) -> Response:
     if voice is None:
         raise HTTPException(status_code=503, detail=f"语音合成不可用：{status['tts']}")
     t0 = time.perf_counter()
-    samples = await asyncio.to_thread(voice.synthesize, req.text, req.speed)
+    try:
+        samples = await asyncio.to_thread(voice.synthesize, req.text, req.speed)
+    except RemoteTtsError as err:  # 别处的语音服务没合成出来：桌面端这句只显示文字，试听时把原因给你看
+        raise HTTPException(status_code=502, detail=str(err)) from err
     if samples is None:
         return Response(status_code=204)
     ms = round((time.perf_counter() - t0) * 1000)

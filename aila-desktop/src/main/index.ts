@@ -1086,14 +1086,37 @@ async function synthesize(text: string, preview = false): Promise<ArrayBuffer | 
     body: JSON.stringify({ text })
   })
   if (res.status === 204) return null
-  if (res.status === 503) {
-    ttsBackoff.unavailable() // 语音模型没下载、没装好：一分钟内的句子都只显示文字
-    if (preview) throw new Error('语音合成返回 503')
+  // 503：语音模型没下载、没装好；502：别处的语音服务（云端、GPT-SoVITS）连不上、密钥不对。一分钟内的句子都只显示文字，
+  // 不每句都去等它超时
+  if (res.status === 503 || res.status === 502) {
+    ttsBackoff.unavailable()
+    if (preview) throw new Error(`语音合成返回 ${res.status}`)
     return null
   }
   if (!res.ok) throw new Error(`语音合成返回 ${res.status}`)
   ttsBackoff.ok()
   return res.arrayBuffer()
+}
+
+/** 设置页的「试听」：念不出来时把 AI 服务给的原因带回去（密钥不对、地址连不上……），不只是一个状态码 */
+async function previewVoice(text: string): Promise<{ ok: boolean; audio?: ArrayBuffer; error?: string }> {
+  try {
+    const res = await fetch(`${AI_URL}/tts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text }),
+      signal: AbortSignal.timeout(30_000)
+    })
+    if (res.status === 204) return { ok: true }
+    if (!res.ok) {
+      const detail = ((await res.json().catch(() => null)) as { detail?: unknown } | null)?.detail
+      return { ok: false, error: typeof detail === 'string' ? detail.slice(0, 300) : tm('语音合成返回 {n}', { n: res.status }) }
+    }
+    ttsBackoff.ok()
+    return { ok: true, audio: await res.arrayBuffer() }
+  } catch {
+    return { ok: false, error: tm('连不上 AI 服务') }
+  }
 }
 
 /** 提前加载语音模型（开着「说话」「唤醒」时）：AI 服务启动时不加载这两个大模型 */
@@ -1226,6 +1249,7 @@ function registerIpc(): void {
     }
   })
   ipcMain.handle('tts:synthesize', (_e, text: string, preview?: unknown) => synthesize(text, preview === true))
+  ipcMain.handle('tts:preview', (e, text: unknown) => (fromMainWindow(e) ? previewVoice(String(text).slice(0, 200)) : MAIN_ONLY))
   ipcMain.handle('voice:warmup', (_e, parts: unknown) => {
     const p = (parts ?? {}) as { tts?: unknown; ears?: unknown }
     return voiceWarmup({ tts: p.tts === true, ears: p.ears === true })
