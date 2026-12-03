@@ -324,4 +324,14 @@ EN4: dict[str, str] = {
     "语音服务返回 {0}": "The voice service returned {0}",
     "语音服务太久没回应：它可能太忙，或者地址不对": "The voice service took too long. It may be busy, or the address is wrong",
     "连不上语音服务：检查一下地址，GPT-SoVITS 的话看看它开着没有": "Can't reach the voice service. Check the address, and for GPT-SoVITS make sure it's running",
+    # 导入语音模型（models_import.py）和导入的声音（voice/tts.py）
+    "认不出这个文件：能导入的是 .tar.bz2、.tar.gz、.zip 压缩包，单个 .onnx 文件，或者解压好的文件夹": "Can't tell what this file is. You can import .tar.bz2, .tar.gz or .zip archives, a single .onnx file, or an unpacked folder",
+    "找不到 {0}": "Can't find {0}",
+    "试念了一句，没有声音": "Tried reading a sentence, but there was no sound",
+    "压缩包里有指到外面的路径：{0}": "The archive has a path pointing outside it: {0}",
+    "Matcha 模型还要一个声码器 {0}，先把它也导入": "Matcha models also need the vocoder {0}. Import it first",
+    "{0} 不像语音合成模型：要有 .onnx 模型和 tokens.txt": "{0} doesn't look like a speech model. It needs an .onnx model and tokens.txt",
+    "找不到导入的声音 {0}：去设置 → 语音重新导入，或者换个引擎": "Can't find the imported voice {0}. Import it again in Settings → Voice, or pick another engine",
+    "AILA_TTS_ENGINE 只能是 {0}，或者导入的声音（voice:名字）": "AILA_TTS_ENGINE must be {0}, or an imported voice (voice:name)",
+    "没有这个导入的声音：去设置 → 语音重新导入": "There's no such imported voice. Import it again in Settings → Voice",
 }

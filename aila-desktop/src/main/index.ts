@@ -1472,6 +1472,21 @@ function registerIpc(): void {
   registerServiceIpc(ipcMain, serviceKeeper, fromAgent)
   ipcMain.handle('models:status', (e) => fromAgent(e) ? modelDownloader.status() : null)
   ipcMain.handle('models:download', (e) => fromAgent(e) ? modelDownloader.start() : { ok: false, error: tm('只有主窗口能用') })
+  // 导入别处下好的语音模型：路径只能是这里弹窗选的，渲染层不能指定
+  ipcMain.handle('models:import', async (e, kind: unknown) => {
+    if (!fromAgent(e) || (kind !== 'file' && kind !== 'folder')) return { ok: false, error: tm('只有主窗口能用') }
+    const parent = BrowserWindow.fromWebContents(e.sender)
+    if (!parent) return { ok: false, error: tm('只有主窗口能用') }
+    const picked = await dialog.showOpenDialog(parent, kind === 'folder'
+      ? { title: tm('选解压好的语音模型文件夹'), properties: ['openDirectory'] }
+      : {
+          title: tm('选语音模型压缩包或 .onnx 文件'),
+          filters: [{ name: tm('语音模型'), extensions: ['bz2', 'tbz2', 'gz', 'tgz', 'tar', 'zip', 'onnx'] }],
+          properties: ['openFile']
+        })
+    if (picked.canceled || !picked.filePaths[0]) return { ok: true, canceled: true }
+    return modelDownloader.start(picked.filePaths[0])
+  })
   const sidOk = (sid: unknown): sid is string => typeof sid === 'string' && /^[\w-]{1,64}$/.test(sid)
   const notAllowed = { ok: false, error: tm('只有主窗口能用') }
   ipcMain.handle('agent:list', (e, q: unknown) =>

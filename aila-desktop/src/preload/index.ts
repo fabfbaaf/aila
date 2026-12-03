@@ -82,6 +82,9 @@ const api = {
   // 下载语音模型（只有主窗口能用）
   modelsStatus: (): Promise<ModelDownloadState | null> => ipcRenderer.invoke('models:status'),
   modelsDownload: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('models:download'),
+  /** 导入别处下好的语音模型：主进程弹窗选压缩包（file）或文件夹（folder），进度和下载一样从 onModelsState 推 */
+  modelsImport: (kind: 'file' | 'folder'): Promise<{ ok: boolean; error?: string; canceled?: boolean }> =>
+    ipcRenderer.invoke('models:import', kind),
   onModelsState: (cb: (state: ModelDownloadState) => void): Unsubscribe => listen('models:state', cb),
   setIgnoreMouse: (ignore: boolean): void => ipcRenderer.send('win:set-ignore-mouse', ignore),
   focusWindow: (): void => ipcRenderer.send('win:focus'),

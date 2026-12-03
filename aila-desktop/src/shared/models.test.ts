@@ -24,6 +24,19 @@ describe('下载语音模型的进度', () => {
     expect(describeDownload(failed)).toContain('没下完：连不上 github.com')
   })
 
+  it('导入：说法换成导入，失败的原因照样拿出来', () => {
+    const start: ModelDownloadState = { ...IDLE_DOWNLOAD, running: true, importing: true }
+    expect(describeDownload(start)).toBe('准备导入……')
+    const s = ['解压：voices.tar.bz2', '试念一句：华妍'].reduce(applyDownloadLine, start)
+    expect(describeDownload(s)).toBe('试念一句：华妍')
+    const done = ['完成：华妍（新的声音，在「语音引擎」里选）', '全部完成'].reduce(applyDownloadLine, s)
+    expect(describeDownload(done)).toBe('导入好了，正在重启 AI 服务……')
+    expect(describeDownload({ ...done, running: false })).toBe('导入好了，可以用了')
+    const failed = applyDownloadLine(start, '导入失败：认不出这个文件')
+    expect(failed.error).toBe('认不出这个文件')
+    expect(describeDownload(failed)).toBe('没导入：认不出这个文件')
+  })
+
   it('不认识的行不改状态', () => {
     const s = feed(['进度 a 1 9'])
     expect(applyDownloadLine(s, 'Traceback (most recent call last):')).toBe(s)
